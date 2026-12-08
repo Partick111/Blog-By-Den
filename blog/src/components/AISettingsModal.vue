@@ -244,7 +244,11 @@ async function doRebuild() {
         // 原始正文优先（Markdown 源码 / 未增强的富文本 HTML），按 format 剥离标记
         const content = articlePlainText(post.raw ?? post.html, post.format ?? 'markdown')
         if (content.trim()) {
-          articles.push({ slug: item.slug, title: item.title || post.config?.title || item.slug, content })
+          articles.push({
+            slug: item.slug,
+            title: item.title || post.config?.title || item.slug,
+            content
+          })
         }
       } catch {
         // 单篇拉取失败（如不可读的文章）跳过，不中断整体重建
@@ -331,7 +335,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             <div class="min-w-0 flex-1">
               <h2 class="text-base font-medium">AI 助手设置</h2>
               <p class="text-secondary mt-0.5 text-xs">
-                配置你自己的大模型 API Key（对话消耗自己的账号额度；接口地址按厂商自动生成，仍可手动修改）
+                配置你自己的大模型 API
+                Key（对话消耗自己的账号额度；接口地址按厂商自动生成，仍可手动修改）
               </p>
             </div>
             <button
@@ -347,7 +352,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           </header>
 
           <!-- 载入中 -->
-          <div v-if="loading" class="text-secondary flex items-center justify-center gap-2 py-12 text-sm">
+          <div
+            v-if="loading"
+            class="text-secondary flex items-center justify-center gap-2 py-12 text-sm"
+          >
             <Loader2 :size="16" class="animate-spin" />
             正在读取配置…
           </div>
@@ -382,7 +390,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                     style="background-color: var(--color-card)"
                     @change="onProviderChange"
                   >
-                    <option v-for="p in LLM_PROVIDERS" :key="p.value" :value="p.value">{{ p.label }}</option>
+                    <option v-for="p in LLM_PROVIDERS" :key="p.value" :value="p.value">
+                      {{ p.label }}
+                    </option>
                   </select>
                 </div>
                 <div>
@@ -393,7 +403,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                     class="text-primary w-full rounded-2xl border px-3 py-2 text-sm outline-none"
                     style="background-color: var(--color-card)"
                   >
-                    <option v-for="m in modelOptions()" :key="m.value" :value="m.value">{{ m.label }}</option>
+                    <option v-for="m in modelOptions()" :key="m.value" :value="m.value">
+                      {{ m.label }}
+                    </option>
                   </select>
                   <input
                     v-else
@@ -408,7 +420,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               </div>
 
               <div class="mt-3">
-                <span class="text-secondary mb-1 block text-xs">接口地址（Base URL，选择厂商后自动生成）</span>
+                <span class="text-secondary mb-1 block text-xs"
+                  >接口地址（Base URL，选择厂商后自动生成）</span
+                >
                 <input
                   v-model="llmForm.baseUrl"
                   type="url"
@@ -487,21 +501,28 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                       :style="{ backgroundColor: rag.milvus_ok ? '#46a758' : '#e5484d' }"
                     />
                     <span class="text-secondary">
-                      Milvus {{ rag.milvus_ok ? '已连接' : `未连接${rag.detail ? `：${rag.detail}` : ''}` }}
+                      Milvus
+                      {{
+                        rag.milvus_ok ? '已连接' : `未连接${rag.detail ? `：${rag.detail}` : ''}`
+                      }}
                     </span>
                   </p>
                   <p v-if="rag.milvus_ok" class="text-secondary mt-1">
                     <template v-if="rag.collection_exists">
-                      已收录 <span class="text-primary font-medium">{{ rag.articles }}</span> 篇文章 /
-                      <span class="text-primary font-medium">{{ rag.chunks }}</span> 个分块
+                      已收录 <span class="text-primary font-medium">{{ rag.articles }}</span> 篇文章
+                      / <span class="text-primary font-medium">{{ rag.chunks }}</span> 个分块
                     </template>
-                    <template v-else>知识库集合尚未建立（保存 / 编辑文章或重建后自动创建）</template>
+                    <template v-else
+                      >知识库集合尚未建立（保存 / 编辑文章或重建后自动创建）</template
+                    >
                   </p>
                 </template>
-                <p v-else class="text-secondary">{{ ragLoading ? '正在读取状态…' : '状态不可用' }}</p>
+                <p v-else class="text-secondary">
+                  {{ ragLoading ? '正在读取状态…' : '状态不可用' }}
+                </p>
                 <p class="text-secondary mt-1 text-[10px]">
-                  嵌入模型固定为 openai:text-embedding-ada-002（全站统一，无需配置）。
-                  保存 / 编辑文章会自动分块并写入知识库，删除文章会移除对应向量；下方重建用于全量兜底。
+                  嵌入模型固定为 openai:text-embedding-ada-002（全站统一，无需配置）。 保存 /
+                  编辑文章会自动分块并写入知识库，删除文章会移除对应向量；下方重建用于全量兜底。
                 </p>
               </div>
 
@@ -510,7 +531,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                 <template v-if="rebuilding">
                   <p class="text-secondary flex items-center gap-2 text-xs">
                     <Loader2 :size="12" class="animate-spin shrink-0" />
-                    <span v-if="rebuildProgress.total > 0 && rebuildProgress.done < rebuildProgress.total">
+                    <span
+                      v-if="
+                        rebuildProgress.total > 0 && rebuildProgress.done < rebuildProgress.total
+                      "
+                    >
                       正在拉取文章：{{ rebuildProgress.done }}/{{ rebuildProgress.total }}…
                     </span>
                     <span v-else>正在向量化全部文章，请稍候（可能需几分钟）…</span>
@@ -518,7 +543,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                 </template>
                 <template v-else-if="rebuildConfirm">
                   <div class="flex flex-wrap items-center gap-3">
-                    <p class="text-xs" style="color: #e5484d">将重新索引全部文章：全部成功后才替换现有向量，失败会自动中止且原知识库保持不变。确认重建？</p>
+                    <p class="text-xs" style="color: #e5484d">
+                      将重新索引全部文章：全部成功后才替换现有向量，失败会自动中止且原知识库保持不变。确认重建？
+                    </p>
                     <div class="flex items-center gap-2">
                       <button
                         type="button"
@@ -548,7 +575,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                     重建知识库
                   </button>
                   <p v-else class="text-secondary text-[10px] leading-relaxed">
-                    全量重建消耗嵌入额度，仅博主可操作；日常保存 / 编辑文章会自动同步，无需手动重建。
+                    全量重建消耗嵌入额度，仅博主可操作；日常保存 /
+                    编辑文章会自动同步，无需手动重建。
                   </p>
                 </template>
                 <p

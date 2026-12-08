@@ -41,7 +41,11 @@ import AISettingsModal from '@/components/AISettingsModal.vue'
 import LogoutConfirmModal from '@/components/LogoutConfirmModal.vue'
 import { useAiChat } from '@/composables/useAiChat'
 import { useAuthStore } from '@/stores/auth'
-import { AUTH_EXPIRED_EVENT, AUTH_REQUIRED_EVENT, consumePendingAuthNotice } from '@/utils/auth-events'
+import {
+  AUTH_EXPIRED_EVENT,
+  AUTH_REQUIRED_EVENT,
+  consumePendingAuthNotice
+} from '@/utils/auth-events'
 
 /** 入口图形：猫咪动图 */
 const GIF_URL = '/images/cute.gif'
@@ -211,13 +215,15 @@ async function openThread(t: ChatThreadItem) {
 /** 删除某条历史（对话记忆一并清除，不可恢复；删除前确认） */
 async function removeThread(t: ChatThreadItem) {
   if (deletingId.value || streaming.value) return
-  const ok = window.confirm(`删除会话「${t.title || '未命名会话'}」？\n对话记忆将一并清除，且不可恢复。`)
+  const ok = window.confirm(
+    `删除会话「${t.title || '未命名会话'}」？\n对话记忆将一并清除，且不可恢复。`
+  )
   if (!ok) return
   deletingId.value = t.id
   threadsError.value = ''
   try {
     await deleteChatThread(t.id)
-    threads.value = threads.value.filter((item) => item.id !== t.id)
+    threads.value = threads.value.filter(item => item.id !== t.id)
     // 删除的恰是当前进行中的会话：重置上下文，避免后续提问携带已失效的 thread_id
     if (chat.threadId.value === t.id) chat.newChat()
   } catch (e) {
@@ -252,7 +258,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 /** 面板打开时滚到底部 */
-watch(open, (v) => {
+watch(open, v => {
   if (v) void scrollToBottom()
 })
 
@@ -323,7 +329,10 @@ onBeforeUnmount(() => {
       aria-label="AI 助手面板"
     >
       <!-- 标题栏 -->
-      <header class="relative z-20 flex items-center gap-3 border-b pb-3" style="border-color: var(--color-border)">
+      <header
+        class="relative z-20 flex items-center gap-3 border-b pb-3"
+        style="border-color: var(--color-border)"
+      >
         <!-- 左上角动态图标：点击弹出「新建对话 / 历史记录」菜单 -->
         <div class="relative shrink-0">
           <button
@@ -334,7 +343,11 @@ onBeforeUnmount(() => {
             :aria-expanded="menuOpen"
             @click="toggleMenu"
           >
-            <img :src="GIF_URL" alt="AI 助手" class="pointer-events-none h-full w-full object-cover" />
+            <img
+              :src="GIF_URL"
+              alt="AI 助手"
+              class="pointer-events-none h-full w-full object-cover"
+            />
           </button>
           <Transition name="ai-menu">
             <div
@@ -425,7 +438,12 @@ onBeforeUnmount(() => {
       </header>
 
       <!-- 图标菜单展开时的外部点击关闭层（覆盖内容区；header 抬高在其上） -->
-      <div v-if="menuOpen" class="absolute inset-0 z-10" aria-hidden="true" @click="menuOpen = false" />
+      <div
+        v-if="menuOpen"
+        class="absolute inset-0 z-10"
+        aria-hidden="true"
+        @click="menuOpen = false"
+      />
 
       <!-- 消息列表（对话视图） -->
       <div
@@ -441,12 +459,12 @@ onBeforeUnmount(() => {
         >
           <p
             class="max-w-[80%] rounded-2xl px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap"
-            :class="
-              m.role === 'user'
-                ? 'bg-brand text-white'
-                : 'text-primary border'
+            :class="m.role === 'user' ? 'bg-brand text-white' : 'text-primary border'"
+            :style="
+              m.role === 'ai'
+                ? { backgroundColor: 'var(--color-card)', borderColor: 'var(--color-border)' }
+                : undefined
             "
-            :style="m.role === 'ai' ? { backgroundColor: 'var(--color-card)', borderColor: 'var(--color-border)' } : undefined"
           >
             {{ m.text }}<span v-if="m.streaming" class="typing-cursor" aria-hidden="true" />
           </p>

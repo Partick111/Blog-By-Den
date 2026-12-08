@@ -87,7 +87,9 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = stored
     if (!ENABLE_REMOTE_AUTH) return
     try {
-      const { data } = await client.get<{ username?: string; is_superuser?: boolean }>(AUTH_ME_ENDPOINT)
+      const { data } = await client.get<{ username?: string; is_superuser?: boolean }>(
+        AUTH_ME_ENDPOINT
+      )
       // 以服务端为准刷新用户名与博主身份（token 有效的前提下）
       if (user.value) {
         user.value = {

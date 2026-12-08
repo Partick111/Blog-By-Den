@@ -18,7 +18,8 @@ export const MOCK_SHARES: MockShareItem[] = [
   {
     name: 'Uiverse',
     url: 'https://uiverse.io/',
-    description: '不可错过的参考库，有很多交互效果，包括热门的 Button、Loader 设计，内容丰富，还在不断更新。'
+    description:
+      '不可错过的参考库，有很多交互效果，包括热门的 Button、Loader 设计，内容丰富，还在不断更新。'
   },
   {
     name: 'Magic UI',

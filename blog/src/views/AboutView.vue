@@ -193,11 +193,7 @@ onMounted(async () => {
 
       <!-- 数据源分组卡片（尚未本地编辑过的默认展示） -->
       <div v-else class="flex w-full flex-col gap-6">
-        <section
-          v-for="(group, gi) in data?.list || []"
-          :key="gi"
-          class="card relative w-full"
-        >
+        <section v-for="(group, gi) in data?.list || []" :key="gi" class="card relative w-full">
           <h2 v-if="group.title" class="text-lg font-semibold">
             {{ group.title }}
           </h2>

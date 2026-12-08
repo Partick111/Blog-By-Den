@@ -122,9 +122,11 @@ export const useMusicStore = defineStore('music', () => {
     } catch {
       return null // 网络不可达
     }
-    const data = (await res.json().catch(() => null)) as
-      | { ok?: boolean; detail?: string; error?: string }
-      | null
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean
+      detail?: string
+      error?: string
+    } | null
     if (res.ok && data?.ok) return { ok: true }
     // 5xx 且无 JSON 体：多为 Vite 代理连不上后端，交给 dev 插件兜底
     if (res.status >= 500 && data === null) return null

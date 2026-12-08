@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import {
-  ScrollText,
-  FolderKanban,
-  Info,
-  Share2,
-  NotebookPen
-} from 'lucide-vue-next'
+import { ScrollText, FolderKanban, Info, Share2, NotebookPen } from 'lucide-vue-next'
 import { useCenter } from '@/composables/useCenter'
 import { useSizeStore } from '@/stores/size'
 import { useConfigStore } from '@/stores/config'
@@ -35,7 +29,7 @@ const form = computed<'full' | 'icons'>(() =>
 )
 
 const activeIndex = computed(() => {
-  const i = navItems.findIndex((it) => route.path === it.href)
+  const i = navItems.findIndex(it => route.path === it.href)
   return i >= 0 ? i : -1
 })
 
@@ -113,7 +107,11 @@ onMounted(() => {
     <div
       v-if="form === 'full'"
       class="card enter-card"
-      :style="{ width: `${fullSize.width}px`, height: `${fullSize.height}px`, animationDelay: entranceDelay }"
+      :style="{
+        width: `${fullSize.width}px`,
+        height: `${fullSize.height}px`,
+        animationDelay: entranceDelay
+      }"
     >
       <!-- 头像 + 站点名 + (开发中) -->
       <RouterLink to="/" class="flex items-center gap-3" title="回到首页">
@@ -123,7 +121,9 @@ onMounted(() => {
           class="h-10 w-10 rounded-full object-cover"
           style="box-shadow: 0 12px 20px -5px #e2d9ce"
         />
-        <span class="font-averia mt-1 text-2xl leading-none font-medium">{{ config.siteContent.meta.title }}</span>
+        <span class="font-averia mt-1 text-2xl leading-none font-medium">{{
+          config.siteContent.meta.title
+        }}</span>
         <span class="text-brand mt-2 text-xs font-medium">(开发中)</span>
       </RouterLink>
 
@@ -136,7 +136,8 @@ onMounted(() => {
           class="absolute rounded-full border"
           :style="{
             ...hoverStyle,
-            backgroundImage: 'linear-gradient(to right bottom, var(--color-border) 60%, var(--color-card) 100%)',
+            backgroundImage:
+              'linear-gradient(to right bottom, var(--color-border) 60%, var(--color-card) 100%)',
             transition:
               'left .25s cubic-bezier(.4,0,.2,1), top .25s cubic-bezier(.4,0,.2,1), width .25s cubic-bezier(.4,0,.2,1), height .25s cubic-bezier(.4,0,.2,1)'
           }"
@@ -156,7 +157,10 @@ onMounted(() => {
               :class="isItemActive(i) ? 'text-brand' : ''"
             />
           </div>
-          <span class="text-sm transition-colors" :class="isItemActive(i) ? 'text-primary font-medium' : ''">
+          <span
+            class="text-sm transition-colors"
+            :class="isItemActive(i) ? 'text-primary font-medium' : ''"
+          >
             {{ it.label }}
           </span>
         </RouterLink>

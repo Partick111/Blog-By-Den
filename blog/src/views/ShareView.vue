@@ -59,11 +59,7 @@ function doRemove(link: ShareLink) {
 
     <!-- 分享列表 -->
     <div class="flex w-full flex-col gap-6">
-      <section
-        v-for="link in store.links"
-        :key="link.url"
-        class="card relative w-full !p-5"
-      >
+      <section v-for="link in store.links" :key="link.url" class="card relative w-full !p-5">
         <div class="flex items-start gap-4">
           <!-- 图标块：首字符占位（与首页随机推荐卡一致） -->
           <div

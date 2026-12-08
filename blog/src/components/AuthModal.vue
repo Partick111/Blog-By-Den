@@ -105,7 +105,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 /** 每次打开时清空上一次的密码与错误提示（保留已填用户名，便于修改后重试） */
-watch(open, (v) => {
+watch(open, v => {
   if (v) resetFields()
 })
 
@@ -127,7 +127,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
     <!-- 面板：居中显示，pointer-events-none 保证空白区域不拦截点击 -->
     <Transition name="auth-modal">
-      <div v-if="open" class="pointer-events-none fixed inset-0 z-[75] flex items-center justify-center p-4">
+      <div
+        v-if="open"
+        class="pointer-events-none fixed inset-0 z-[75] flex items-center justify-center p-4"
+      >
         <section
           class="card auth-panel pointer-events-auto relative w-[400px] max-w-full !rounded-[32px] !p-6 max-sm:!rounded-[28px]"
           role="dialog"
@@ -162,7 +165,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               :key="item.value"
               type="button"
               class="flex-1 rounded-xl py-1.5 text-sm transition-colors"
-              :class="tab === item.value ? 'bg-brand text-white' : 'text-secondary hover:text-brand'"
+              :class="
+                tab === item.value ? 'bg-brand text-white' : 'text-secondary hover:text-brand'
+              "
               @click="switchTab(item.value)"
             >
               {{ item.label }}
@@ -240,7 +245,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </template>
           </p>
           <p class="text-secondary mt-1 text-[10px] leading-relaxed">
-            开发者接入：认证接口为 <code>/api/auth/</code>（Django + DRF + SimpleJWT，见 blog_terminal/），开发期由 Vite 代理转发。
+            开发者接入：认证接口为 <code>/api/auth/</code>（Django + DRF + SimpleJWT，见
+            blog_terminal/），开发期由 Vite 代理转发。
           </p>
         </section>
       </div>

@@ -121,8 +121,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             <div class="min-w-0 flex-1">
               <h2 class="text-base font-medium">音乐</h2>
               <p class="text-secondary mt-0.5 truncate text-xs">
-                {{ music.playing ? '正在播放' : '歌单' }} ·
-                {{ music.current.title }} — {{ music.current.artist }}
+                {{ music.playing ? '正在播放' : '歌单' }} · {{ music.current.title }} —
+                {{ music.current.artist }}
               </p>
             </div>
             <button
@@ -225,7 +225,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             <button
               type="button"
               class="text-secondary flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:text-brand"
-              :title="music.mode === 'one' ? '当前：单曲循环（点击切换列表循环）' : '当前：列表循环（点击切换单曲循环）'"
+              :title="
+                music.mode === 'one'
+                  ? '当前：单曲循环（点击切换列表循环）'
+                  : '当前：列表循环（点击切换单曲循环）'
+              "
               :aria-label="music.mode === 'one' ? '单曲循环' : '列表循环'"
               @click="music.toggleMode()"
             >

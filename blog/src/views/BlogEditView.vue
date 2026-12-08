@@ -107,9 +107,12 @@ async function saveFlow() {
       ragNote = '（AI 知识库同步失败，可稍后在 AI 设置中重建）'
     }
     saveSuccess.value = `保存成功${ragNote}，正在返回文章页…`
-    window.setTimeout(() => {
-      router.push({ name: 'blog-detail', params: { slug: slug.value } })
-    }, ragNote ? 1500 : 700)
+    window.setTimeout(
+      () => {
+        router.push({ name: 'blog-detail', params: { slug: slug.value } })
+      },
+      ragNote ? 1500 : 700
+    )
   } catch (e) {
     saveError.value = apiErrorMessage(e, '保存失败，请稍后重试')
   } finally {

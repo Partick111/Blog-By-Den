@@ -110,9 +110,7 @@ function onContentClick(e: MouseEvent) {
 </script>
 
 <template>
-  <div
-    class="mx-auto flex w-full max-w-[1140px] items-start justify-center gap-6 px-6 pt-24 pb-16"
-  >
+  <div class="mx-auto flex w-full max-w-[1140px] items-start justify-center gap-6 px-6 pt-24 pb-16">
     <!-- 加载中 / 错误 -->
     <div v-if="loading" class="card px-6 py-3 text-sm text-secondary">加载中…</div>
     <div v-else-if="error" class="card px-6 py-3 text-sm text-secondary">
@@ -171,9 +169,7 @@ function onContentClick(e: MouseEvent) {
           </button>
         </div>
         <div v-else class="flex flex-wrap items-center justify-center gap-3">
-          <span class="text-secondary text-sm"
-            >确认删除《{{ title }}》？删除后不可恢复。</span
-          >
+          <span class="text-secondary text-sm">确认删除《{{ title }}》？删除后不可恢复。</span>
           <button
             type="button"
             class="btn-rounded border px-5 py-2 text-sm font-medium text-white transition-all hover:scale-105"
@@ -226,15 +222,7 @@ function onContentClick(e: MouseEvent) {
       v-if="post && maxSM"
       class="card fixed right-4 bottom-6 z-40 flex items-center gap-2 !rounded-full !p-2"
     >
-      <a
-        v-if="post.toc.length"
-        href="#"
-        @click.prevent=""
-        title="目录"
-        class="text-sm"
-      >
-        目录
-      </a>
+      <a v-if="post.toc.length" href="#" @click.prevent="" title="目录" class="text-sm"> 目录 </a>
     </div>
   </div>
 </template>

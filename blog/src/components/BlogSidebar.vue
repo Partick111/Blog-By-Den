@@ -16,7 +16,10 @@ const config = useConfigStore()
 </script>
 
 <template>
-  <div class="sticky flex w-[200px] shrink-0 flex-col items-start gap-4 self-start max-sm:hidden" style="top: 24px">
+  <div
+    class="sticky flex w-[200px] shrink-0 flex-col items-start gap-4 self-start max-sm:hidden"
+    style="top: 24px"
+  >
     <div v-if="cover" class="bg-card w-full rounded-xl border p-3">
       <img :src="cover" alt="cover" class="h-auto w-full rounded-xl border object-cover" />
     </div>

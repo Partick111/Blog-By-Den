@@ -95,10 +95,7 @@ const aiItems = computed(() => itemsOfCategory('ai'))
     <div v-if="loading" class="text-secondary card relative px-6 py-3 text-sm">加载中…</div>
 
     <!-- 空状态 -->
-    <div
-      v-else-if="items.length === 0"
-      class="card relative px-6 py-3 text-sm text-secondary"
-    >
+    <div v-else-if="items.length === 0" class="card relative px-6 py-3 text-sm text-secondary">
       暂无匹配的文章
     </div>
 

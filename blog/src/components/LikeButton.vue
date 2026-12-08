@@ -148,7 +148,9 @@ onBeforeUnmount(() => {
   }
 })
 
-const heartClass = computed(() => (liked.value ? 'fill-rose-400 text-rose-400' : 'fill-rose-200 text-rose-200'))
+const heartClass = computed(() =>
+  liked.value ? 'fill-rose-400 text-rose-400' : 'fill-rose-200 text-rose-200'
+)
 const badgeClass = computed(() => (liked.value ? 'bg-rose-400' : 'bg-gray-300'))
 const buttonTitle = computed(() =>
   liked.value ? '已点赞（每人限赞一次）' : auth.isLoggedIn ? '点赞' : '登录后才能点赞'

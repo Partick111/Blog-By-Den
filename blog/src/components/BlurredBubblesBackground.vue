@@ -306,7 +306,10 @@ watch(
 </script>
 
 <template>
-  <div class="fixed inset-0 z-0 overflow-hidden" style="filter: blur(50px); opacity: 1; transition: opacity 1s">
+  <div
+    class="fixed inset-0 z-0 overflow-hidden"
+    style="filter: blur(50px); opacity: 1; transition: opacity 1s"
+  >
     <canvas ref="canvasRef" class="h-full w-full" style="display: block"></canvas>
   </div>
 </template>

@@ -111,7 +111,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </span>
             <div class="min-w-0 flex-1">
               <h2 class="text-base font-medium">添加链接</h2>
-              <p class="text-secondary mt-0.5 text-xs">添加后会出现在推荐分享列表，链接可直接点击访问</p>
+              <p class="text-secondary mt-0.5 text-xs">
+                添加后会出现在推荐分享列表，链接可直接点击访问
+              </p>
             </div>
             <button
               type="button"

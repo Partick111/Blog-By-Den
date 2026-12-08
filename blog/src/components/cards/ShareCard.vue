@@ -18,11 +18,7 @@ const social = computed(() => cs.value.socialButtons)
 const x = computed(() => center.x + (hi.value.width ?? 0) / 2 - (social.value.width ?? 0))
 const y = computed(
   () =>
-    center.y +
-    (hi.value.height ?? 0) / 2 +
-    CARD_SPACING +
-    (social.value.height ?? 0) +
-    CARD_SPACING
+    center.y + (hi.value.height ?? 0) / 2 + CARD_SPACING + (social.value.height ?? 0) + CARD_SPACING
 )
 
 /** 随机推荐：从分享链接合并列表（默认 + 博主添加，剔除已删除）中随机取一条 */
@@ -45,18 +41,19 @@ onMounted(() => {
     :height="styles.height"
     :order="styles.order"
   >
-    <Card
-      :width="styles.width"
-      :height="styles.height"
-      :x="x"
-      :y="y"
-      :order="styles.order"
-    >
+    <Card :width="styles.width" :height="styles.height" :x="x" :y="y" :order="styles.order">
       <h2 class="text-secondary text-sm">随机推荐</h2>
 
-      <a :href="randomItem.url" target="_blank" rel="noopener noreferrer" class="mt-2 block space-y-2">
+      <a
+        :href="randomItem.url"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="mt-2 block space-y-2"
+      >
         <div class="flex items-center">
-          <div class="bg-brand-secondary/30 text-brand mr-3 grid h-12 w-12 shrink-0 place-items-center rounded-xl text-lg font-bold">
+          <div
+            class="bg-brand-secondary/30 text-brand mr-3 grid h-12 w-12 shrink-0 place-items-center rounded-xl text-lg font-bold"
+          >
             {{ randomItem.name.charAt(0) }}
           </div>
           <h3 class="text-sm font-medium">{{ randomItem.name }}</h3>

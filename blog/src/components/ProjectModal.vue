@@ -145,7 +145,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             <div class="min-w-0 flex-1">
               <h2 class="text-base font-medium">{{ isEdit ? '编辑项目' : '添加项目' }}</h2>
               <p class="text-secondary mt-0.5 text-xs">
-                {{ isEdit ? '修改后的内容会立刻更新到项目列表' : '添加后会出现在项目列表最前，链接可直接点击访问' }}
+                {{
+                  isEdit
+                    ? '修改后的内容会立刻更新到项目列表'
+                    : '添加后会出现在项目列表最前，链接可直接点击访问'
+                }}
               </p>
             </div>
             <button

@@ -158,13 +158,17 @@ export function useAiChat() {
         resolve()
       }
       ws.onmessage = onSocketMessage
-      ws.onclose = (ev) => {
+      ws.onclose = ev => {
         if (socket === ws) {
           socket = null
           connectPromise = null
         }
         if (!opened) {
-          reject(new Error(ev.code === 4401 ? '登录已过期，请重新登录' : '无法连接到 AI 服务，请稍后重试'))
+          reject(
+            new Error(
+              ev.code === 4401 ? '登录已过期，请重新登录' : '无法连接到 AI 服务，请稍后重试'
+            )
+          )
         }
         onSocketClose(ev)
       }
@@ -194,7 +198,9 @@ export function useAiChat() {
     streaming.value = true
     try {
       await ensureSocket()
-      socket?.send(JSON.stringify({ type: 'chat', message: text, thread_id: threadId.value || undefined }))
+      socket?.send(
+        JSON.stringify({ type: 'chat', message: text, thread_id: threadId.value || undefined })
+      )
     } catch (e) {
       streaming.value = false
       messages.value.push({
@@ -219,7 +225,7 @@ export function useAiChat() {
     if (streaming.value) return
     const res = await getChatThread(id)
     threadId.value = id
-    const history: AiChatMessage[] = (res.messages || []).map((m) => ({
+    const history: AiChatMessage[] = (res.messages || []).map(m => ({
       id: ++seq,
       role: m.role,
       text: m.content,

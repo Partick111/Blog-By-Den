@@ -54,10 +54,11 @@ const gridTight = computed(() =>
       :order="styles.order"
       class="flex flex-col"
     >
-      <h3 class="text-secondary text-sm">
-        {{ now.format('YYYY/M/D') }} {{ now.format('ddd') }}
-      </h3>
-      <ul class="text-secondary mt-3 grid h-[206px] flex-1 grid-cols-7 gap-2 text-sm" :class="gridTight">
+      <h3 class="text-secondary text-sm">{{ now.format('YYYY/M/D') }} {{ now.format('ddd') }}</h3>
+      <ul
+        class="text-secondary mt-3 grid h-[206px] flex-1 grid-cols-7 gap-2 text-sm"
+        :class="gridTight"
+      >
         <li
           v-for="(label, index) in weekLabels"
           :key="`w-${index}`"

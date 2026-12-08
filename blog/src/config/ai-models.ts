@@ -105,6 +105,9 @@ export const LLM_PROVIDERS: AIProviderPreset[] = [
 ]
 
 /** 按厂商标识找预设 */
-export function findProvider(presets: AIProviderPreset[], value: string): AIProviderPreset | undefined {
+export function findProvider(
+  presets: AIProviderPreset[],
+  value: string
+): AIProviderPreset | undefined {
   return presets.find(item => item.value === value)
 }

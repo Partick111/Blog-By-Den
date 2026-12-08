@@ -48,7 +48,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 /** 每次打开时重置状态 */
-watch(visible, (v) => {
+watch(visible, v => {
   if (v) {
     error.value = ''
     submitting.value = false

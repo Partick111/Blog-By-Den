@@ -143,7 +143,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             <div class="min-w-0 flex-1">
               <h2 class="text-base font-medium">{{ isEdit ? '编辑动态' : '添加动态' }}</h2>
               <p class="text-secondary mt-0.5 text-xs">
-                {{ isEdit ? '修改后的内容会立刻更新到时间线' : '记录一条新的生活动态，会出现在时间线最前' }}
+                {{
+                  isEdit
+                    ? '修改后的内容会立刻更新到时间线'
+                    : '记录一条新的生活动态，会出现在时间线最前'
+                }}
               </p>
             </div>
             <button

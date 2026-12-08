@@ -54,7 +54,8 @@ export const useShareLinksStore = defineStore('share-links', () => {
       const rawRemoved = localStorage.getItem(REMOVED_KEY)
       if (rawRemoved) {
         const parsed = JSON.parse(rawRemoved)
-        if (Array.isArray(parsed)) removed.value = parsed.filter((u): u is string => typeof u === 'string')
+        if (Array.isArray(parsed))
+          removed.value = parsed.filter((u): u is string => typeof u === 'string')
       }
     } catch {
       /* 本地数据损坏时按空处理，不阻塞页面 */

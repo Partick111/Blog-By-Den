@@ -69,11 +69,21 @@ export function getAIConfig() {
 export function saveAIConfig(payload: {
   llm?: { provider: string; model: string; base_url: string; api_key: string }
 }) {
-  return request<AIConfigPayload>({ url: '/ai/config/', method: 'PUT', data: payload, timeout: 20000 })
+  return request<AIConfigPayload>({
+    url: '/ai/config/',
+    method: 'PUT',
+    data: payload,
+    timeout: 20000
+  })
 }
 
 /** 测试模型连通性（登录即可；api_key 为空时后端使用当前用户已保存的 Key） */
-export function testAIModel(payload: { kind?: 'llm' | 'embed'; model?: string; base_url?: string; api_key?: string }) {
+export function testAIModel(payload: {
+  kind?: 'llm' | 'embed'
+  model?: string
+  base_url?: string
+  api_key?: string
+}) {
   return request<{ ok: boolean; detail: string }>({
     url: '/ai/config/test/',
     method: 'POST',
@@ -109,7 +119,12 @@ export function ragDeleteArticle(slug: string) {
 
 /** 全量重建知识库（原子操作：全部文章嵌入成功后才替换集合，失败不清空现有知识库；嵌入耗时较长） */
 export function ragRebuild(articles: RagArticleInput[]) {
-  return request<{ ok: boolean; indexed: number; chunks: number; failed: { slug: string; error: string }[] }>({
+  return request<{
+    ok: boolean
+    indexed: number
+    chunks: number
+    failed: { slug: string; error: string }[]
+  }>({
     url: '/ai/rag/rebuild/',
     method: 'POST',
     data: { articles },
@@ -141,7 +156,11 @@ export interface ChatHistoryMessage {
 
 /** 我的 AI 会话列表（历史记录，按最近活跃排序，最多 50 条） */
 export function listChatThreads() {
-  return request<{ threads: ChatThreadItem[] }>({ url: '/ai/threads/', method: 'GET', timeout: 20000 })
+  return request<{ threads: ChatThreadItem[] }>({
+    url: '/ai/threads/',
+    method: 'GET',
+    timeout: 20000
+  })
 }
 
 /** 单个会话的消息历史（进入历史会话时回显） */

@@ -57,7 +57,10 @@ function decodeId3Text(buf: Buffer): string {
   } else {
     text = body.toString('utf8')
   }
-  return text.replace(/^\uFEFF/, '').replace(/\0[\s\S]*$/, '').trim()
+  return text
+    .replace(/^\uFEFF/, '')
+    .replace(/\0[\s\S]*$/, '')
+    .trim()
 }
 
 /** 解析 ID3v2 头（TIT2 标题 / TPE1 艺术家） */
@@ -258,10 +261,7 @@ function musicDirPlugin(): Plugin {
       try {
         const target = path.resolve(outDir, 'music')
         fs.mkdirSync(target, { recursive: true })
-        fs.writeFileSync(
-          path.join(target, 'index.json'),
-          JSON.stringify(buildTrackList(), null, 2)
-        )
+        fs.writeFileSync(path.join(target, 'index.json'), JSON.stringify(buildTrackList(), null, 2))
       } catch {
         /* 忽略：非构建环境 */
       }

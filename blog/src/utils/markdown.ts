@@ -6,9 +6,7 @@ import type { TocItem } from '@/types/blog'
 /** 生成稳定的锚点 id */
 function slugify(text: string): string {
   const trimmed = text.trim().toLowerCase()
-  const latin = trimmed
-    .replace(/[\s]+/g, '-')
-    .replace(/[^\w\u4e00-\u9fa5-]/g, '')
+  const latin = trimmed.replace(/[\s]+/g, '-').replace(/[^\w\u4e00-\u9fa5-]/g, '')
   return latin || `h-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
 }
 
@@ -46,11 +44,14 @@ export async function renderMarkdown(markdown: string): Promise<{ html: string; 
   // ---- 第二步：提取围栏代码块（marked 15 异步 renderer 不再 await Promise，
   //      为避免 [object Promise]，所有代码块预处理为占位符，渲染后统一异步高亮） ----
   const codeBuf: { code: string; lang: string }[] = []
-  source = source.replace(/```([\w+-]*)\n([\s\S]*?)```/g, (_m: string, lang: string, code: string) => {
-    const idx = codeBuf.length
-    codeBuf.push({ code, lang: (lang || 'text').trim().toLowerCase() })
-    return `<pre data-code-ph="${idx}"></pre>`
-  })
+  source = source.replace(
+    /```([\w+-]*)\n([\s\S]*?)```/g,
+    (_m: string, lang: string, code: string) => {
+      const idx = codeBuf.length
+      codeBuf.push({ code, lang: (lang || 'text').trim().toLowerCase() })
+      return `<pre data-code-ph="${idx}"></pre>`
+    }
+  )
 
   const renderer = {
     code({ text, lang }: { text: string; lang?: string }) {
@@ -58,8 +59,17 @@ export async function renderMarkdown(markdown: string): Promise<{ html: string; 
       codeBuf.push({ code: text, lang: (lang || 'text').toLowerCase() })
       return `<pre data-code-ph="${idx}"></pre>`
     },
-    heading(this: import('marked').Renderer, { tokens, depth }: { tokens: import('marked').Token[]; depth: number }) {
-      const rawText = tokens.map(t => ('tokens' in t && t.tokens ? renderText(t.tokens) : (t as import('marked').Tokens.Text).text ?? '')).join('')
+    heading(
+      this: import('marked').Renderer,
+      { tokens, depth }: { tokens: import('marked').Token[]; depth: number }
+    ) {
+      const rawText = tokens
+        .map(t =>
+          'tokens' in t && t.tokens
+            ? renderText(t.tokens)
+            : ((t as import('marked').Tokens.Text).text ?? '')
+        )
+        .join('')
       const text = stripHtml(rawText)
       const id = slugify(text)
       tocCollector.push({ id, level: depth, text: text.trim() })
@@ -143,7 +153,28 @@ async function createHighlighterCached() {
   const { createJavaScriptRegexEngine } = await import('shiki/engine/javascript')
   return createHighlighter({
     themes: ['one-light'],
-    langs: ['js', 'ts', 'vue', 'html', 'css', 'json', 'bash', 'shell', 'python', 'java', 'sql', 'markdown', 'md', 'jsx', 'tsx', 'yaml', 'diff', 'txt', 'text', 'plaintext'],
+    langs: [
+      'js',
+      'ts',
+      'vue',
+      'html',
+      'css',
+      'json',
+      'bash',
+      'shell',
+      'python',
+      'java',
+      'sql',
+      'markdown',
+      'md',
+      'jsx',
+      'tsx',
+      'yaml',
+      'diff',
+      'txt',
+      'text',
+      'plaintext'
+    ],
     engine: createJavaScriptRegexEngine()
   })
 }
@@ -164,14 +195,16 @@ async function highlightCode(code: string, lang: string): Promise<string> {
     const highlighter = await getHighlighter()
     // 语言不存在时回退为纯文本
     const normalized = lang.toLowerCase()
-    const html =
-      highlighter.getLoadedLanguages().includes(normalized)
-        ? highlighter.codeToHtml(code, { lang: normalized as never, theme: 'one-light' })
-        : `<pre class="shiki" style="background-color:#f6f8fa;color:#24292e"><code>${escaped}</code></pre>`
+    const html = highlighter.getLoadedLanguages().includes(normalized)
+      ? highlighter.codeToHtml(code, { lang: normalized as never, theme: 'one-light' })
+      : `<pre class="shiki" style="background-color:#f6f8fa;color:#24292e"><code>${escaped}</code></pre>`
     // 复制内容传原始代码（escaped 仅用于回退渲染）
     return wrapCodeBlock(html, code)
   } catch {
-    return wrapCodeBlock(`<pre class="shiki" style="background-color:#f6f8fa;color:#24292e"><code>${escaped}</code></pre>`, code)
+    return wrapCodeBlock(
+      `<pre class="shiki" style="background-color:#f6f8fa;color:#24292e"><code>${escaped}</code></pre>`,
+      code
+    )
   }
 }
 

@@ -84,12 +84,17 @@ function formatDate(input?: string): string {
           alt="cover"
           class="mr-3 h-12 w-12 shrink-0 rounded-xl border object-cover"
         />
-        <div v-else class="text-secondary mr-3 grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-white/60">
+        <div
+          v-else
+          class="text-secondary mr-3 grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-white/60"
+        >
           +
         </div>
         <div class="min-w-0 flex-1">
           <h3 class="truncate text-sm font-medium">{{ latest.title || latest.slug }}</h3>
-          <p v-if="latest.summary" class="text-secondary mt-1 line-clamp-3 text-xs">{{ latest.summary }}</p>
+          <p v-if="latest.summary" class="text-secondary mt-1 line-clamp-3 text-xs">
+            {{ latest.summary }}
+          </p>
           <p class="text-secondary mt-3 text-xs">{{ formatDate(latest.date) }}</p>
         </div>
       </RouterLink>

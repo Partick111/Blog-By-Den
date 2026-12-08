@@ -93,7 +93,18 @@ export interface SiteContent {
 /** 社交按钮配置 */
 export interface SocialButtonConfig {
   id: string
-  type: 'github' | 'juejin' | 'email' | 'link' | 'wechat' | 'x' | 'tg' | 'bilibili' | 'zhihu' | 'weibo' | string
+  type:
+    | 'github'
+    | 'juejin'
+    | 'email'
+    | 'link'
+    | 'wechat'
+    | 'x'
+    | 'tg'
+    | 'bilibili'
+    | 'zhihu'
+    | 'weibo'
+    | string
   value: string
   label?: string
   order: number
