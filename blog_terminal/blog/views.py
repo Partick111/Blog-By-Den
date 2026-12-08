@@ -2,6 +2,7 @@
 
 范围：
 - 认证：注册 / 登录 / 当前用户（受保护）/ 登出
+- 文章：列表（含关键词检索）/ 详情 / 发布 / 编辑 / 删除（写操作仅博主）
 - 文章统计：浏览量（游客可计数）+ 点赞（登录后一人一赞）
 - AI 助手（RAG 问答）：对话（LangGraph 编排）、模型配置、知识库索引 / 删除 / 重建 / 状态
 
@@ -17,16 +18,25 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
 from django.db import IntegrityError
 from django.db.models import Count, F, Q
+from django.utils import timezone
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from . import ai_graph, ai_rag
 from .ai_graph import make_llm, run_qa
-from .models import AIConfig, ArticleLike, ArticleStats, ChatThread
-from .serializers import RegisterSerializer, UserSerializer
+from .models import AIConfig, Article, ArticleLike, ArticleStats, ChatThread
+from .serializers import (
+    ArticleDetailSerializer,
+    ArticleListSerializer,
+    ArticleWriteSerializer,
+    RegisterSerializer,
+    UserSerializer,
+    make_slug,
+    make_summary,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +143,150 @@ def _require_superuser(request) -> Response | None:
     if not request.user.is_superuser:
         return Response({"detail": "仅博主可操作"}, status=status.HTTP_403_FORBIDDEN)
     return None
+
+
+class ArticleListCreateView(APIView):
+    """GET /api/blogs/ 文章列表（关键词检索，游客可访问）
+    POST /api/blogs/ 发布文章（仅博主）
+
+    GET 参数：
+    - q：标题 / 摘要 / slug 关键词（后端检索，MySQL 默认不区分大小写）
+    - limit：返回条数上限（默认 200，最大 200）
+    响应：[{ slug, title, date, cover, summary, categories, tags }]（按日期倒序）
+
+    说明：搜索下沉到数据库后，前端不再在内存里做标题/摘要匹配；
+    分类分块仍由前端按 categories[0] 分组（数据量小，无需后端聚合）。
+    """
+
+    MAX_LIST = 200
+
+    def get_permissions(self):
+        # 发布需登录（并在视图内二次校验博主身份）；浏览 / 搜索对游客开放
+        if self.request.method == "POST":
+            return [IsAuthenticated()]
+        return [AllowAny()]
+
+    def get(self, request):
+        try:
+            limit = int(request.query_params.get("limit") or self.MAX_LIST)
+        except (TypeError, ValueError):
+            limit = self.MAX_LIST
+        limit = max(1, min(limit, self.MAX_LIST))
+
+        qs = Article.objects.all()
+        keyword = str(request.query_params.get("q") or "").strip()
+        if keyword:
+            qs = qs.filter(
+                Q(title__icontains=keyword)
+                | Q(summary__icontains=keyword)
+                | Q(slug__icontains=keyword)
+            )
+        return Response(ArticleListSerializer(qs[:limit], many=True).data)
+
+    def post(self, request):
+        denied = _require_superuser(request)
+        if denied:
+            return denied
+        serializer = ArticleWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        fmt = data.get("format", Article.FORMAT_HTML)
+
+        slug = str(data.get("slug") or "").strip()
+        if slug:
+            if Article.objects.filter(slug=slug).exists():
+                return Response(
+                    {"detail": f"slug「{slug}」已存在"}, status=status.HTTP_400_BAD_REQUEST
+                )
+        else:
+            taken = set(Article.objects.values_list("slug", flat=True))
+            slug = make_slug(data["title"], taken)
+
+        article = Article.objects.create(
+            slug=slug,
+            title=data["title"],
+            summary=str(data.get("summary") or "").strip()
+            or make_summary(data["content"], fmt),
+            content=data["content"],
+            format=fmt,
+            categories=[data["category"]],
+            tags=data.get("tags") or [],
+            cover=str(data.get("cover") or "").strip(),
+            date=data.get("date") or timezone.localdate(),
+            author=request.user,
+        )
+        return Response(
+            ArticleDetailSerializer(article).data, status=status.HTTP_201_CREATED
+        )
+
+
+class ArticleDetailView(APIView):
+    """GET/PUT/DELETE /api/blogs/<slug>/ 文章详情 / 编辑 / 删除
+
+    GET：游客可读（返回 config + content + format，渲染统一在前端）；
+    PUT：博主编辑（全量提交 title / category / content，date 缺省保留原值）；
+    DELETE：博主删除（物理删除；历史统计记录保留，slug 复用后计数会延续）。
+    """
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    @staticmethod
+    def _find(slug: str):
+        return Article.objects.filter(slug=slug).first()
+
+    def get(self, request, slug):
+        article = self._find(slug)
+        if article is None:
+            return Response(
+                {"detail": "文章不存在或已被删除"}, status=status.HTTP_404_NOT_FOUND
+            )
+        return Response(ArticleDetailSerializer(article).data)
+
+    def put(self, request, slug):
+        denied = _require_superuser(request)
+        if denied:
+            return denied
+        article = self._find(slug)
+        if article is None:
+            return Response(
+                {"detail": "文章不存在或已被删除"}, status=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = ArticleWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        fmt = data.get("format", article.format)
+
+        article.title = data["title"]
+        article.content = data["content"]
+        article.format = fmt
+        article.categories = [data["category"]]
+        article.summary = str(data.get("summary") or "").strip() or make_summary(
+            data["content"], fmt
+        )
+        if "cover" in data:
+            article.cover = str(data.get("cover") or "").strip()
+        if "tags" in data:
+            article.tags = data.get("tags") or []
+        if data.get("date"):
+            article.date = data["date"]
+        article.save()
+        return Response(ArticleDetailSerializer(article).data)
+
+    def delete(self, request, slug):
+        denied = _require_superuser(request)
+        if denied:
+            return denied
+        article = self._find(slug)
+        if article is None:
+            return Response(
+                {"detail": "文章不存在或已被删除"}, status=status.HTTP_404_NOT_FOUND
+            )
+        article.delete()
+        return Response({"ok": True, "slug": slug})
 
 
 class AIConfigView(APIView):

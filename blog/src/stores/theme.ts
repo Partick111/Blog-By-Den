@@ -26,7 +26,7 @@ export const useThemeStore = defineStore('theme', {
   }),
   actions: {
     init() {
-      let stored: string | null = null
+      let stored: string | null
       try {
         stored = localStorage.getItem(STORAGE_KEY)
       } catch {

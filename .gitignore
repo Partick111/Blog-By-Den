@@ -22,6 +22,9 @@ media/
 staticfiles/
 *.log
 
+# RAG 嵌入元信息（运行时生成，随向量集合变化，不入库）
+blog_terminal/.rag_embed_meta.json
+
 # 环境变量与密钥
 .env
 .env.*

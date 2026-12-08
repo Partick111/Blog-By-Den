@@ -2,9 +2,9 @@
 /**
  * MusicPanel.vue —— 音乐歌单弹窗
  *
- * 由左下角 MusicButton 打开；歌单动态读取 public/music/ 目录
- *（dev 由 vite music-dir 插件实时扫描，歌名/作者自动解析 ID3 标签与文件名）。
- * 博主（超级管理员）可用右上角 + 上传本地音频，上传后自动刷新歌单；
+ * 由左下角 MusicButton 打开；歌单优先读后端 GET /api/music/（服务端音乐库）
+ *（后端不可达时回退静态 public/music/：dev 由 vite music-dir 插件扫描），歌名/作者自动解析 ID3 标签与文件名。
+ * 博主（超级管理员）可用右上角 + 上传本地音频（存服务端音乐库），上传后自动刷新歌单；
  * 交互：点击歌单行切歌播放；底部控制 上一曲 / 播放暂停 / 下一曲 与
  * 播放模式切换（单曲循环 Repeat1 ↔ 列表循环 Repeat）；Esc / 点击遮罩关闭，关闭不停止播放。
  * 视觉与 LogoutConfirmModal / AuthModal 一致的玻璃质感弹窗。
@@ -130,7 +130,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               type="button"
               class="text-secondary flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/60 hover:text-brand"
               :disabled="uploading"
-              title="添加歌曲（上传本地音频到 public/music/）"
+              title="添加歌曲（上传到服务端音乐库）"
               aria-label="添加歌曲"
               @click="pickFiles"
             >
@@ -148,7 +148,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </button>
           </header>
 
-          <!-- 上传入口（仅博主入口可见；文件选择后逐首上传到 public/music/） -->
+          <!-- 上传入口（仅博主可见；文件选择后逐首上传到服务端音乐库 MEDIA_ROOT/music/） -->
           <input
             ref="fileInput"
             type="file"

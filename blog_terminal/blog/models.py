@@ -1,15 +1,67 @@
-"""博客内容统计模型：浏览量 + 点赞（一人一赞）
+"""博客内容模型：文章正文（服务端唯一数据源）+ 互动统计（浏览量 / 点赞）
 
 说明：
-- 文章内容本身由前端本地/mock 提供（本期未入库），此处仅按 slug 聚合互动数据；
+- 文章正文存于 Article 表，发布 / 编辑 / 删除均需博主（is_superuser）权限；
+  内置演示文章由 `python manage.py import_mock_articles` 从前端 mock 导入；
 - 点赞以「用户 + slug」唯一约束保证「一个用户只能赞一次」，重复请求幂等返回；
 - 浏览量存于 ArticleStats.views，进入详情页（GET 之外的 POST view）时 +1。
+- ArticleStats / ArticleLike 仍按 slug 字符串关联：未入库的旧数据也能保留统计。
 """
 
 import uuid
 
 from django.contrib.auth.models import User
 from django.db import models
+
+
+class Article(models.Model):
+    """博客文章（内容入库，替代早期前端 localStorage 方案）
+
+    - slug 全局唯一，作为 URL 与统计 / 知识库向量的关联键；
+    - format 区分富文本 HTML（TinyMCE）与 Markdown 源码，渲染统一在前端完成；
+    - categories 保留数组结构（首元素为列表页分块归属）；
+    - 删除为物理删除，历史统计记录（ArticleStats / ArticleLike）保留不动。
+    """
+
+    FORMAT_HTML = "html"
+    FORMAT_MARKDOWN = "markdown"
+    FORMAT_CHOICES = [
+        (FORMAT_HTML, "富文本 HTML"),
+        (FORMAT_MARKDOWN, "Markdown"),
+    ]
+
+    slug = models.SlugField("文章标识", max_length=200, unique=True)
+    title = models.CharField("标题", max_length=120)
+    summary = models.CharField("摘要", max_length=300, blank=True, default="")
+    content = models.TextField("正文")
+    format = models.CharField(
+        "正文格式", max_length=20, choices=FORMAT_CHOICES, default=FORMAT_HTML
+    )
+    categories = models.JSONField("分类", default=list, blank=True)
+    tags = models.JSONField("标签", default=list, blank=True)
+    cover = models.CharField("封面", max_length=300, blank=True, default="")
+    date = models.DateField("发布日期", db_index=True)
+    author = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="articles",
+        verbose_name="作者",
+    )
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        verbose_name = "文章"
+        verbose_name_plural = "文章"
+        ordering = ["-date", "-created_at"]
+        indexes = [
+            models.Index(fields=["-date"], name="idx_article_date"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.title}（{self.slug}）"
 
 
 class ArticleStats(models.Model):

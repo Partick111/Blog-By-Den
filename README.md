@@ -15,7 +15,7 @@
 
 ```
 浏览器（Vue 3 SPA）
-  │  http://localhost:2025（Vite dev server，host: true 允许局域网访问）
+  │  http://localhost:2026（Vite dev server，host: true 允许局域网访问）
   ├── /api/** ──────代理──────▶ Django / daphne（127.0.0.1:8080）
   └── /ws/ai/chat/ ─代理(WS)──▶ Django Channels（WebSocket 流式问答）
                                     │
@@ -30,7 +30,7 @@
 
 | 服务 | 地址 | 说明 |
 | --- | --- | --- |
-| 前端开发服务器 | `http://localhost:2025` | Vite；`/api`、`/ws` 代理到后端 8080 |
+| 前端开发服务器 | `http://localhost:2026` | Vite；`/api`、`/ws` 代理到后端 8080 |
 | 后端 | `http://127.0.0.1:8080` | daphne 接管 runserver，同一端口提供 REST 与 WebSocket |
 | MySQL | `127.0.0.1:3306` | 默认库 `blog_vue_django`（utf8mb4） |
 | Milvus | `http://127.0.0.1:19530` | Docker standalone；库 `blogRAG` / 集合 `blog_chunks` |
@@ -84,7 +84,7 @@ blog/                          # 工作区根目录
 │   │   ├── utils/             # markdown 渲染、认证存储 / 事件、TinyMCE 配置、cn、噪声背景
 │   │   └── views/             # Home / BlogList / BlogDetail / BlogEdit / About / ProjectList / Life / Share
 │   ├── public/                # images/、music/（自动歌单）、tinymce/（自托管编辑器）
-│   ├── vite.config.ts         # 端口 2025、/api 与 /ws 代理、music-dir 插件（歌单扫描 / 上传）
+│   ├── vite.config.ts         # 端口 2026、/api 与 /ws 代理、music-dir 插件（歌单扫描 / 上传）
 │   └── README.md              # 前端交接文档
 └── blog_terminal/             # 后端
     ├── blog_terminal/
@@ -147,7 +147,7 @@ docker compose -f <milvus-standalone-docker-compose.yml 所在目录>/milvus-sta
 ```bash
 cd blog
 npm install
-npm run dev        # http://localhost:2025
+npm run dev        # http://localhost:2026
 npm run build      # 类型检查 + 生产构建（产物在 dist/）
 npm run preview    # 本地预览构建产物
 ```

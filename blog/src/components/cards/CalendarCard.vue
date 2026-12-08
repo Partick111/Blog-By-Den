@@ -5,14 +5,12 @@ import 'dayjs/locale/zh-cn'
 import Card from '@/components/Card.vue'
 import HomeDraggableLayer from '@/components/HomeDraggableLayer.vue'
 import { useCenter } from '@/composables/useCenter'
-import { useSize } from '@/composables/useSize'
 import { useConfigStore } from '@/stores/config'
 import { CARD_SPACING } from '@/consts'
 
 dayjs.locale('zh-cn')
 
 const center = useCenter()
-const { maxSM } = useSize()
 const config = useConfigStore()
 const cs = computed(() => config.cardStyles)
 

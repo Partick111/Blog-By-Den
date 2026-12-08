@@ -287,6 +287,12 @@ export default defineConfig({
         target: 'http://127.0.0.1:8080',
         changeOrigin: true
       },
+      // 后端媒体文件：音乐上传后的播放地址 /media/music/<file>
+      // （开发期 Django DEBUG=True 直接 serve，生产由 Nginx alias 提供）
+      '/media': {
+        target: 'http://127.0.0.1:8080',
+        changeOrigin: true
+      },
       '/ws': {
         target: 'ws://127.0.0.1:8080',
         ws: true,

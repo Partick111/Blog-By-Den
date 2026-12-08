@@ -2,12 +2,10 @@
 import { computed } from 'vue'
 import HomeDraggableLayer from '@/components/HomeDraggableLayer.vue'
 import { useCenter } from '@/composables/useCenter'
-import { useSize } from '@/composables/useSize'
 import { useConfigStore } from '@/stores/config'
 import { CARD_SPACING } from '@/consts'
 
 const center = useCenter()
-const { maxSM } = useSize()
 const config = useConfigStore()
 const cs = computed(() => config.cardStyles)
 const site = computed(() => config.siteContent)

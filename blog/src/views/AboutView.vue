@@ -8,7 +8,7 @@ import LikeButton from '@/components/LikeButton.vue'
 import { getAbout } from '@/api/blog'
 import { useConfigStore } from '@/stores/config'
 import { useAuthStore } from '@/stores/auth'
-import { htmlToPlainText } from '@/stores/local-articles'
+import { htmlToPlainText } from '@/utils/article-text'
 import { makeTinyMceInit } from '@/utils/tinymce'
 import type { About } from '@/types/blog'
 

@@ -4,8 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import Editor from '@tinymce/tinymce-vue'
 import { ArrowLeft, Save } from 'lucide-vue-next'
 import { ragIndexArticle } from '@/api/ai'
-import { getBlogDetail } from '@/api/blog'
-import { htmlToPlainText, useLocalArticlesStore } from '@/stores/local-articles'
+import { getBlogDetail, updateArticle } from '@/api/blog'
+import { apiErrorMessage } from '@/api/client'
+import { htmlToPlainText } from '@/utils/article-text'
 import { useAuthStore } from '@/stores/auth'
 import { makeTinyMceInit } from '@/utils/tinymce'
 import { markdownToBasicHtml } from '@/utils/markdown'
@@ -15,7 +16,6 @@ import type { Category } from '@/types/blog'
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
-const store = useLocalArticlesStore()
 
 const categories = categoriesJson as Category[]
 const slug = computed(() => String(route.params.slug || ''))
@@ -40,25 +40,17 @@ onMounted(async () => {
   // 游客由路由守卫拦截（requiresAuth）；此处无论是否博主都先载入数据，
   // 模板再根据 isSuperuser 决定渲染表单或无权限提示（避免 /me 校验未完成时短暂误判）
   try {
-    const local = store.findBySlug(slug.value)
-    if (local) {
-      title.value = local.title
-      category.value = local.categories[0] || ''
-      date.value = local.date
-      // 旧版 markdown 覆盖记录：转为 HTML 后进编辑器，保存后升级为 html 记录
-      content.value =
-        local.format === 'markdown' ? await markdownToBasicHtml(local.content) : local.content
-    } else {
-      const detail = await getBlogDetail(slug.value)
-      title.value = detail.config?.title || slug.value
-      category.value = detail.config?.categories?.[0] || ''
-      date.value = detail.config?.date || ''
-      // 数据源文章：Markdown 轻量转为 HTML 载入富文本编辑器，保存为本地 html 覆盖记录
-      content.value =
-        typeof detail.raw === 'string' ? await markdownToBasicHtml(detail.raw) : detail.html
-    }
+    const detail = await getBlogDetail(slug.value)
+    title.value = detail.config?.title || slug.value
+    category.value = detail.config?.categories?.[0] || ''
+    date.value = detail.config?.date || ''
+    // 编辑页统一用富文本：Markdown 正文先轻量转为 HTML；富文本直接载入原始 HTML
+    content.value =
+      detail.format === 'markdown' && typeof detail.raw === 'string'
+        ? await markdownToBasicHtml(detail.raw)
+        : detail.raw || detail.html
   } catch (e) {
-    loadError.value = e instanceof Error ? e.message : '文章加载失败'
+    loadError.value = apiErrorMessage(e, '文章加载失败')
   } finally {
     loading.value = false
   }
@@ -93,15 +85,15 @@ function save() {
   void saveFlow()
 }
 
-/** 保存流程：本地 upsert → 同步 AI 知识库（RAG，同 slug 覆盖旧向量）→ 延时返回文章页 */
+/** 保存流程：服务端更新（仅博主）→ 同步 AI 知识库（RAG，同 slug 覆盖旧向量）→ 延时返回文章页 */
 async function saveFlow() {
   try {
-    store.saveArticle(slug.value, {
+    await updateArticle(slug.value, {
       title: title.value,
       category: category.value,
       content: content.value,
-      date: date.value,
-      format: 'html'
+      format: 'html',
+      date: date.value || undefined
     })
     // 同步 AI 知识库（RAG）：失败不阻塞保存结果，提示可稍后在设置中重建
     let ragNote = ''
@@ -119,7 +111,7 @@ async function saveFlow() {
       router.push({ name: 'blog-detail', params: { slug: slug.value } })
     }, ragNote ? 1500 : 700)
   } catch (e) {
-    saveError.value = e instanceof Error ? e.message : '保存失败，请稍后重试'
+    saveError.value = apiErrorMessage(e, '保存失败，请稍后重试')
   } finally {
     saving.value = false
   }
@@ -202,7 +194,7 @@ function backToPost() {
 
       <div class="mb-3">
         <span class="text-secondary mb-1 block text-xs">正文</span>
-        <!-- 统一富文本编辑：数据源文章载入时已由 Markdown 转为 HTML，保存为本地覆盖记录 -->
+        <!-- 统一富文本编辑：Markdown 正文载入时已转为 HTML，保存后以 html 格式回写服务端 -->
         <div class="overflow-hidden rounded-2xl border">
           <Editor v-model="content" :init="init" tinymce-script-src="/tinymce/tinymce.min.js" />
         </div>

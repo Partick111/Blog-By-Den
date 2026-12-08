@@ -43,7 +43,6 @@ client.interceptors.response.use(
       clearStoredAuthUser()
       emitAuthExpired()
     }
-    // eslint-disable-next-line no-console
     console.error('[api] request failed:', message)
     return Promise.reject(error)
   }
@@ -52,6 +51,18 @@ client.interceptors.response.use(
 export async function request<T>(config: AxiosRequestConfig): Promise<T> {
   const response = await client.request<never, AxiosResponse<T>>(config)
   return response.data
+}
+
+/**
+ * 提取后端统一错误文案（blog/exceptions.py 的 { detail }）。
+ * 非 axios 错误 / 无 detail 时回退 Error.message，再回退调用方给的默认文案。
+ */
+export function apiErrorMessage(error: unknown, fallback = '请求失败，请稍后重试'): string {
+  const detail = (error as { response?: { data?: { detail?: string } } } | null)?.response?.data
+    ?.detail
+  if (detail) return detail
+  if (error instanceof Error && error.message) return error.message
+  return fallback
 }
 
 export default client

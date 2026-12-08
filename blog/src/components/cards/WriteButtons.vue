@@ -3,14 +3,11 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import HomeDraggableLayer from '@/components/HomeDraggableLayer.vue'
 import WriteArticleModal from '@/components/WriteArticleModal.vue'
 import { useCenter } from '@/composables/useCenter'
-import { useSize } from '@/composables/useSize'
 import { useConfigStore } from '@/stores/config'
 import { useAuthStore } from '@/stores/auth'
 import { CARD_SPACING } from '@/consts'
-import type { LocalArticle } from '@/types/blog'
 
 const center = useCenter()
-const { maxSM } = useSize()
 const config = useConfigStore()
 const auth = useAuthStore()
 const cs = computed(() => config.cardStyles)
@@ -38,7 +35,7 @@ function goWrite() {
   showWrite.value = true
 }
 
-function onPublished(article: LocalArticle) {
+function onPublished(article: { slug: string; title: string }) {
   const name = article.title.length > 10 ? `${article.title.slice(0, 10)}…` : article.title
   publishedTip.value = `已发布《${name}》`
   if (tipTimer !== null) window.clearTimeout(tipTimer)

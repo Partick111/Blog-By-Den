@@ -3,13 +3,11 @@ import { computed } from 'vue'
 import BilibiliIcon from '@/components/icons/BilibiliIcon.vue'
 import HomeDraggableLayer from '@/components/HomeDraggableLayer.vue'
 import { useCenter } from '@/composables/useCenter'
-import { useSize } from '@/composables/useSize'
 import { useConfigStore } from '@/stores/config'
 import type { SocialButtonConfig } from '@/types/blog'
 import { CARD_SPACING } from '@/consts'
 
 const center = useCenter()
-const { maxSM } = useSize()
 const config = useConfigStore()
 const cs = computed(() => config.cardStyles)
 const site = computed(() => config.siteContent)
@@ -32,11 +30,11 @@ function socialHref(btn: SocialButtonConfig): string | null {
   return btn.value || null
 }
 
-function socialColor(btn: SocialButtonConfig): string {
+function socialColor(): string {
   return '#00a1d6'
 }
 
-function socialForeground(btn: SocialButtonConfig): string {
+function socialForeground(): string {
   return '#ffffff'
 }
 </script>
@@ -58,7 +56,7 @@ function socialForeground(btn: SocialButtonConfig): string {
         :href="socialHref(btn) ?? '#'"
         class="font-averia flex items-center gap-2 rounded-xl text-xl font-medium transition-transform hover:scale-105"
         :class="btn.label ? 'px-3 py-2.5' : 'p-1.5'"
-        :style="{ backgroundColor: socialColor(btn), color: socialForeground(btn) }"
+        :style="{ backgroundColor: socialColor(), color: socialForeground() }"
       >
         <component :is="socialIcon[btn.type] ?? BilibiliIcon" :size="btn.label ? 24 : 32" />
         <span v-if="btn.label">{{ btn.label }}</span>

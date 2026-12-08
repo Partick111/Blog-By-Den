@@ -3,12 +3,12 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import { ragDeleteArticle } from '@/api/ai'
-import { getBlogDetail } from '@/api/blog'
+import { deleteArticle, getBlogDetail } from '@/api/blog'
+import { apiErrorMessage } from '@/api/client'
 import { recordArticleView } from '@/api/stats'
 import { useReadArticlesStore } from '@/stores/read-articles'
 import { useConfigStore } from '@/stores/config'
 import { useAuthStore } from '@/stores/auth'
-import { useLocalArticlesStore } from '@/stores/local-articles'
 import { useSize } from '@/composables/useSize'
 import { Eye, Heart, SquarePen, Trash2 } from 'lucide-vue-next'
 import BlogSidebar from '@/components/BlogSidebar.vue'
@@ -19,7 +19,6 @@ const router = useRouter()
 const read = useReadArticlesStore()
 const config = useConfigStore()
 const auth = useAuthStore()
-const localArticles = useLocalArticlesStore()
 const { maxSM } = useSize()
 
 const slug = computed(() => String(route.params.slug || ''))
@@ -42,7 +41,7 @@ onMounted(async () => {
     read.markRead(slug.value)
     void loadStats()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '文章加载失败'
+    error.value = apiErrorMessage(e, '文章加载失败')
   } finally {
     loading.value = false
   }
@@ -73,13 +72,13 @@ function goEdit() {
   router.push({ name: 'blog-edit', params: { slug: slug.value } })
 }
 
-/** 删除文章：数据源文章转隐藏记录，本地文章直接移除，成功后回列表；同时清理 AI 知识库向量 */
-function doDelete() {
+/** 删除文章：服务端物理删除（仅博主），成功后回列表；同时清理 AI 知识库向量 */
+async function doDelete() {
   deleteError.value = ''
   try {
-    localArticles.deleteArticle(slug.value)
+    await deleteArticle(slug.value)
   } catch (e) {
-    deleteError.value = e instanceof Error ? e.message : '删除失败，请稍后重试'
+    deleteError.value = apiErrorMessage(e, '删除失败，请稍后重试')
     confirmingDelete.value = false
     return
   }

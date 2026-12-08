@@ -1,0 +1,6 @@
+dist
+node_modules
+public/tinymce
+public/music
+package-lock.json
+*.md

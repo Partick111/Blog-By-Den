@@ -1,7 +1,13 @@
-"""认证相关序列化器：注册校验 + 对外用户信息（不含密码）"""
+"""序列化器与内容工具：认证校验、文章读写、正文纯文本/摘要/slug 生成"""
+
+import html as html_lib
+import re
+import time
 
 from django.contrib.auth.models import User
 from rest_framework import serializers
+
+from .models import Article
 
 # 与前端 AuthModal / auth store 保持一致的校验规则
 USERNAME_MIN = 3
@@ -50,3 +56,122 @@ class RegisterSerializer(serializers.Serializer):
         if User.objects.filter(username__iexact=value).exists():
             raise serializers.ValidationError("该用户名已被注册")
         return value
+
+
+# ==================== 文章（列表 / 详情 / 写入） ====================
+
+
+class ArticleListSerializer(serializers.ModelSerializer):
+    """列表项：与前端 BlogIndexItem 字段对齐（不含正文，减小响应体积）"""
+
+    date = serializers.DateField(format="%Y-%m-%d")
+
+    class Meta:
+        model = Article
+        fields = ("slug", "title", "date", "cover", "summary", "categories", "tags")
+
+
+class ArticleDetailSerializer(serializers.ModelSerializer):
+    """详情：config 与前端 BlogConfig 对齐；正文与格式由前端统一渲染"""
+
+    config = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Article
+        fields = ("slug", "config", "content", "format")
+
+    def get_config(self, obj: Article) -> dict:
+        return {
+            "title": obj.title,
+            "date": obj.date.strftime("%Y-%m-%d"),
+            "summary": obj.summary,
+            "categories": obj.categories or [],
+            "tags": obj.tags or [],
+            "cover": obj.cover,
+        }
+
+
+class ArticleWriteSerializer(serializers.Serializer):
+    """发布 / 编辑入参：title / category / content 必填，其余可选
+
+    - category 为单个分类 slug（对应 categories[0]）；
+    - format 缺省 html（富文本编辑器提交）；markdown 用于接口/脚本写入；
+    - slug 缺省时由标题自动生成（纯中文标题退化为时间戳 slug）。
+    """
+
+    title = serializers.CharField(
+        max_length=120,
+        trim_whitespace=True,
+        error_messages={"blank": "请填写文章标题", "required": "请填写文章标题"},
+    )
+    category = serializers.CharField(
+        max_length=50,
+        trim_whitespace=True,
+        error_messages={"blank": "请选择所属分类", "required": "请选择所属分类"},
+    )
+    content = serializers.CharField(
+        trim_whitespace=False,
+        error_messages={"blank": "请填写文章正文", "required": "请填写文章正文"},
+    )
+    format = serializers.ChoiceField(
+        choices=[Article.FORMAT_HTML, Article.FORMAT_MARKDOWN],
+        required=False,
+        default=Article.FORMAT_HTML,
+    )
+    slug = serializers.SlugField(max_length=200, required=False, allow_blank=True)
+    summary = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    cover = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    tags = serializers.ListField(child=serializers.CharField(max_length=50), required=False)
+    date = serializers.DateField(required=False)
+
+    def validate(self, attrs: dict) -> dict:
+        # 富文本提交需剥离标签后确认非空，避免「只有空段落」的正文入库
+        if not plain_text(attrs["content"], attrs.get("format", Article.FORMAT_HTML)):
+            raise serializers.ValidationError({"content": "请填写文章正文"})
+        return attrs
+
+
+# ==================== 内容工具（视图与命令共用） ====================
+
+_TAG_RE = re.compile(r"<[^>]+>")
+_SCRIPT_RE = re.compile(r"<(script|style)[\s\S]*?</\1>", re.IGNORECASE)
+_SPACE_RE = re.compile(r"\s+")
+
+
+def plain_text(content: str, fmt: str = Article.FORMAT_HTML) -> str:
+    """正文纯文本：html 去标签 + 反转义；markdown 剥离常见标记（与前端摘要口径一致）"""
+    if not content:
+        return ""
+    if fmt == Article.FORMAT_MARKDOWN:
+        text = re.sub(r"```[\s\S]*?```", " ", content)
+        text = re.sub(r"`([^`]*)`", r"\1", text)
+        text = re.sub(r"\$\$[\s\S]*?\$\$", " ", text)
+        text = re.sub(r"\$([^$\n]+)\$", " ", text)
+        text = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", text)
+        text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+        text = re.sub(r"^#{1,6}\s*", "", text, flags=re.MULTILINE)
+        text = re.sub(r"^\s*(?:[-*+]|\d+\.|>)\s+", "", text, flags=re.MULTILINE)
+        text = re.sub(r"[*_~]", "", text)
+        return _SPACE_RE.sub(" ", text).strip()
+
+    text = _SCRIPT_RE.sub(" ", content)
+    text = _TAG_RE.sub(" ", text)
+    text = html_lib.unescape(text)
+    return _SPACE_RE.sub(" ", text).strip()
+
+
+def make_summary(content: str, fmt: str = Article.FORMAT_HTML, limit: int = 60) -> str:
+    """正文自动摘要（约 60 字）：发布 / 编辑未显式提交摘要时使用"""
+    text = plain_text(content, fmt)
+    return f"{text[:limit]}…" if len(text) > limit else text
+
+
+def make_slug(title: str, taken: set[str]) -> str:
+    """由标题推导 slug（纯中文标题退化为时间戳），并在传入集合内去重"""
+    base = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or f"post-{int(time.time())}"
+    slug = base
+    n = 2
+    while slug in taken:
+        slug = f"{base}-{n}"
+        n += 1
+    return slug

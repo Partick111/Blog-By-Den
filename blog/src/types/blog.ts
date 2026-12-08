@@ -34,8 +34,10 @@ export interface BlogPost {
   config?: BlogConfig
   html: string
   toc: TocItem[]
-  /** 原始 Markdown 源码（仅 mock/接口数据源提供，供编辑页载入） */
+  /** 原始正文（Markdown 源码或未增强的 HTML 原文），供编辑页载入；mock 数据源仅提供 Markdown */
   raw?: string
+  /** 正文格式；缺省视为 markdown（内置演示数据） */
+  format?: 'html' | 'markdown'
 }
 
 /** 目录条目 */
@@ -43,21 +45,6 @@ export interface TocItem {
   id: string
   level: number
   text: string
-}
-
-/** 本地发布的文章（Pinia + localStorage 持久化；后端 Djongo 接口接入后改走 POST） */
-export interface LocalArticle {
-  slug: string
-  title: string
-  date: string
-  summary: string
-  categories: string[]
-  /** 正文：format=html 为富文本 HTML（渲染前需经 DOMPurify 清洗）；format=markdown 为 Markdown 源码 */
-  content: string
-  /** 发布时间戳，用于同日期文章的倒序排序 */
-  createdAt: number
-  /** 正文格式；缺省视为 html（兼容早期数据）。数据源（mock）文章编辑后以 markdown 覆盖保存 */
-  format?: 'html' | 'markdown'
 }
 
 /** 分类（文章列表页分组） */

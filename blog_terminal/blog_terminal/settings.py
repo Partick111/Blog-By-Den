@@ -19,7 +19,8 @@ import environ
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # ===== 环境变量读取（django-environ） =====
-# 数据库等敏感配置优先取环境变量；项目根目录存在 .env 时自动加载（不存在则跳过）
+# 数据库 / AI 模型等敏感配置优先取环境变量；项目根目录存在 .env 时自动加载（不存在则跳过）
+# .env 模板见同目录 .env.example；.env 已被 .gitignore 忽略，不入库
 env = environ.Env()
 if (BASE_DIR / ".env").exists():
     env.read_env(BASE_DIR / ".env")
@@ -29,12 +30,35 @@ if (BASE_DIR / ".env").exists():
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = "django-insecure-)*12#u=d3ksv(26(a+1n3u(kky-ipgp-l@al#vvgajxwv_rt#n"
+# 开发期使用内置默认值方便直接 runserver；生产必须通过 DJANGO_SECRET_KEY 覆盖。
+SECRET_KEY = env(
+    "DJANGO_SECRET_KEY",
+    default="django-insecure-)*12#u=d3ksv(26(a+1n3u(kky-ipgp-l@al#vvgajxwv_rt#n",
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = env.bool("DJANGO_DEBUG", default=True)
 
-ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+# 允许访问的域名：生产必须把站点域名加进来（含 WebSocket）。
+# 注意：ASGI 的 AllowedHostsOriginValidator 会用它校验 wss 握手的 Origin 主机部分，
+# 域名不在列表内时浏览器收到 403，表现为「AI 一直连不上」而不是 CORS 报错。
+ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=["127.0.0.1", "localhost"])
+
+# ===== 反向代理 / HTTPS（wss 依赖）=====
+# Nginx 等反向代理终止 TLS 后以 http 回源，Django 通过该头识别原始请求为 https；
+# 缺少此配置时 request.is_secure() 为 False，Secure Cookie / 绝对 URL 判断都会出错。
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+# 反代改写 Host 头时，Django 用 X-Forwarded-Host 还原站点域名（默认关闭，按部署层需要开启）
+USE_X_FORWARDED_HOST = env.bool("DJANGO_USE_X_FORWARDED_HOST", default=False)
+# 强制 http 跳 https：仅在「Django 能拿到原始协议」或「Nginx 已做跳转」时开启，
+# 否则反代回源为 http 时会陷入无限重定向（默认关闭，由 Nginx 80 端口负责跳转）。
+SECURE_SSL_REDIRECT = env.bool("DJANGO_SECURE_SSL_REDIRECT", default=False)
+
+# 生产 HTTPS 域名白名单（Django 4+ 的 CSRF 校验，格式必须带 scheme：https://blog.example.com）
+CSRF_TRUSTED_ORIGINS = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=[])
+# Cookie 仅走 HTTPS：生产建议开启；JWT 认证不依赖 Cookie，但 admin 登录依赖 session
+SESSION_COOKIE_SECURE = env.bool("DJANGO_SECURE_COOKIES", default=False)
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
 
 
 # Application definition
@@ -89,11 +113,25 @@ WSGI_APPLICATION = "blog_terminal.wsgi.application"
 
 # ===== ASGI（Django Channels：WebSocket 流式问答） =====
 ASGI_APPLICATION = "blog_terminal.asgi.application"
-# 开发环境用进程内存层（单进程 runserver 足够）；
-# 若将来多进程部署（uvicorn/gunicorn），改用 channels-redis 或其它共享层
-CHANNEL_LAYERS = {
-    "default": {"BACKEND": "channels.layers.InMemoryChannelLayer"},
-}
+# 通道层后端：memory（默认，单进程开发）| redis（多进程 / 多实例部署）
+# - memory：进程内存层，仅适用于单 worker（runserver 或 daphne 单进程）；
+# - redis：多 worker 时 channel / group 消息才能跨进程路由，需先安装 channels-redis
+#   （pip install channels-redis，并把 CHANNEL_LAYER_BACKEND 设为 redis）。
+# AI 对话当前为「单连接内串行 + DB checkpointer」，若保持单 worker 可继续用 memory。
+CHANNEL_LAYER_BACKEND = env("CHANNEL_LAYER_BACKEND", default="memory").strip().lower()
+if CHANNEL_LAYER_BACKEND == "redis":
+    CHANNEL_LAYERS = {
+        "default": {
+            "BACKEND": "channels_redis.core.RedisChannelLayer",
+            "CONFIG": {
+                "hosts": [env("CHANNEL_REDIS_URL", default="redis://127.0.0.1:6379/0")]
+            },
+        }
+    }
+else:
+    CHANNEL_LAYERS = {
+        "default": {"BACKEND": "channels.layers.InMemoryChannelLayer"},
+    }
 
 
 # Database
@@ -152,6 +190,16 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 
+# ===== 媒体文件（音乐上传等用户内容）=====
+# 文件落在 MEDIA_ROOT/<MUSIC_DIR>/，URL 为 /media/music/<file>：
+# - 开发：DEBUG=True 时由 Django 直接 serve（见 blog_terminal/urls.py），Vite dev 代理 /media 转发到这里
+# - 生产：Nginx alias 提供（见 deploy/nginx.conf.example），daphne 不处理静态文件
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
+# 音乐子目录名与单文件上传上限（MB）
+MUSIC_DIR = env("MUSIC_DIR", default="music")
+MUSIC_UPLOAD_MAX_MB = env.int("MUSIC_UPLOAD_MAX_MB", default=100)
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 
@@ -176,11 +224,14 @@ SIMPLE_JWT = {
     "USER_ID_CLAIM": "user_id",
 }
 
-# ===== CORS（仅开发期前端来源：Vite dev server 默认 2025 端口） =====
+# ===== CORS =====
+# 默认放行开发期本地来源（Vite dev server 任意端口）；
+# 生产域名通过 CORS_ALLOWED_ORIGINS 追加（格式带 scheme，如 https://blog.example.com）。
 CORS_ALLOWED_ORIGIN_REGEXES = [
     r"^http://localhost(:\d+)?$",
     r"^http://127\.0\.0\.1(:\d+)?$",
 ]
+CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
 CORS_ALLOW_CREDENTIALS = True
 
 # ===== AI（RAG 知识库：LangChain + LangGraph + Milvus） =====
@@ -198,11 +249,26 @@ AI_RAG_CHUNK_OVERLAP = env.int("AI_RAG_CHUNK_OVERLAP", default=80)
 # 检索返回条数（混合检索融合后取前 N 条作为上下文）
 AI_RAG_TOP_K = env.int("AI_RAG_TOP_K", default=4)
 # 固定嵌入模型（全站统一，用户不可配置）：openai:text-embedding-3-small（1536 维，经 acedata 代理）
+# 凭证与参数统一放 blog_terminal/.env（模板见 .env.example），代码中不再保留明文 Key；
+# 未配置 AI_EMBED_API_KEY 时仅 AI 问答与知识库管理不可用，浏览 / 登录等功能不受影响。
 # 注意：① 更换嵌入模型会改变向量空间，必须「重建知识库」才能继续使用（3-small 与 ada-002 同为 1536 维）；
 #       ② acedata 的 text-embedding-ada-002 实测语义区分失效（任意两段文本相似度均 ≈0.7 平铺，
 #          「苹果手机发布」与「苹果树修剪」给出 0.78 真是笑嘻人了），不要换回 ada-002。
 AI_EMBED_MODEL = env("AI_EMBED_MODEL", default="openai:text-embedding-3-small")
-AI_EMBED_API_KEY = env("AI_EMBED_API_KEY", default="a3437b3d234640c884b347bac32e28e6")
+AI_EMBED_API_KEY = env("AI_EMBED_API_KEY", default="")
 # 注意：base_url 只需根地址（openai SDK 会自动追加 /embeddings），
 # 不要填完整端点（如 https://api.acedata.cloud/openai/embeddings），否则会请求 .../embeddings/embeddings 导致 404
 AI_EMBED_BASE_URL = env("AI_EMBED_BASE_URL", default="https://api.acedata.cloud/openai")
+
+# ===== 备用嵌入提供商（可选，主提供商故障时降级） =====
+# 启用条件：AI_EMBED_FALLBACK_ENABLED=True 且 AI_EMBED_FALLBACK_API_KEY 非空；
+# 只有模型名与知识库当前向量空间一致时才会参与降级（不同模型向量不可比较，混用会污染检索），
+# 如需真正切换模型，必须走「重建知识库」重新建集合。实现见 blog/ai_embed.py。
+AI_EMBED_FALLBACK_ENABLED = env.bool("AI_EMBED_FALLBACK_ENABLED", default=False)
+AI_EMBED_FALLBACK_MODEL = env("AI_EMBED_FALLBACK_MODEL", default="")
+AI_EMBED_FALLBACK_API_KEY = env("AI_EMBED_FALLBACK_API_KEY", default="")
+AI_EMBED_FALLBACK_BASE_URL = env("AI_EMBED_FALLBACK_BASE_URL", default="")
+# 显式向量维度（0 表示用服务商默认值；与集合维度不一致的提供商不可用于写入）
+AI_EMBED_FALLBACK_DIMENSIONS = env.int("AI_EMBED_FALLBACK_DIMENSIONS", default=0)
+# 提供商失败后的冷却秒数：冷却期内不再尝试该提供商，避免每次请求都等满超时
+AI_EMBED_COOLDOWN_SECONDS = env.int("AI_EMBED_COOLDOWN_SECONDS", default=60)

@@ -4,13 +4,11 @@ import { Music, Pause, Play } from 'lucide-vue-next'
 import Card from '@/components/Card.vue'
 import HomeDraggableLayer from '@/components/HomeDraggableLayer.vue'
 import { useCenter } from '@/composables/useCenter'
-import { useSize } from '@/composables/useSize'
 import { useConfigStore } from '@/stores/config'
 import { useMusicStore } from '@/stores/music'
 import { CARD_SPACING } from '@/consts'
 
 const center = useCenter()
-const { maxSM } = useSize()
 const config = useConfigStore()
 /** 全局音乐播放器（与左下角歌单弹窗共享同一播放状态） */
 const music = useMusicStore()

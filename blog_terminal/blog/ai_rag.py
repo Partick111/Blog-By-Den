@@ -8,22 +8,27 @@
 - 状态查询：供 AI 设置弹窗展示知识库概况。
 
 存储：Milvus 数据库 blogRAG（settings.MILVUS_DB_NAME），集合 blog_chunks（settings.AI_RAG_COLLECTION）。
-嵌入模型：全站固定（settings.AI_EMBED_*，openai:text-embedding-3-small，1536 维），用户不可配置。
+嵌入模型：全站固定（settings.AI_EMBED_*，openai:text-embedding-3-small，1536 维），用户不可配置；
+提供商注册 / 失败冷却 / 主备降级见 ai_embed.py，向量空间一致性由 .rag_embed_meta.json 约束。
 注意：更换嵌入模型（向量空间变化）时需「重建知识库」（drop + 全量重灌）。
 """
 
 import functools
+import json
 import logging
 import re
 import threading
+import time
 from collections import Counter
+from pathlib import Path
 
 import jieba
 from django.conf import settings
-from langchain.embeddings import init_embeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pymilvus import DataType, MilvusClient
 from rank_bm25 import BM25Okapi
+
+from . import ai_embed
 
 logger = logging.getLogger(__name__)
 
@@ -95,29 +100,87 @@ def split_text(text: str) -> list[str]:
     return [c for c in chunks if c]
 
 
-# ---------------- 模型客户端 ----------------
+# ---------------- 模型客户端（提供商注册 / 冷却 / 降级见 ai_embed.py） ----------------
 
-_embedder = None
+# 知识库向量空间元数据：记录建库时使用的嵌入模型名。
+# 不同模型产出的向量不可比较，索引与检索只允许使用与之一致的提供商。
+_META_PATH = Path(settings.BASE_DIR) / ".rag_embed_meta.json"
+_space_warned: set[str] = set()
+
+
+def _read_space() -> str | None:
+    """读取知识库当前向量空间（模型名）；文件缺失 / 损坏 / 模型已不在配置中均视为未知"""
+    try:
+        data = json.loads(_META_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    model = str(data.get("model") or "").strip()
+    if not model:
+        return None
+    # 元数据可能来自已移除的配置：模型不在当前提供商列表里时视为过期，回落到默认空间
+    if model not in {p.model_name for p in ai_embed.providers()}:
+        if model not in _space_warned:
+            _space_warned.add(model)
+            logger.warning("忽略过期的向量空间元数据：%s（当前提供商不含该模型）", model)
+        return None
+    return model
+
+
+def _write_space(model: str) -> None:
+    """记录建库使用的模型名（仅重建成功后调用）"""
+    try:
+        _META_PATH.write_text(
+            json.dumps(
+                {"model": model, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S")},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+    except OSError as e:  # noqa: BLE001
+        logger.warning("向量空间元数据写入失败：%s", e)
+
+
+def current_space() -> str | None:
+    """知识库当前向量空间：优先元数据，无元数据的历史库按主嵌入模型认定"""
+    return _read_space() or ai_embed.default_space()
 
 
 def make_embedder():
-    """构建全站固定嵌入模型（openai:text-embedding-3-small，经 acedata 代理）
-
-    嵌入模型由服务端写死（settings.AI_EMBED_*），所有用户共用，不可在 AI 设置中修改；
-    使用 LangChain 的 init_embeddings 按 "openai:model" 形式初始化（返回 OpenAIEmbeddings）。
-    """
-    global _embedder
-    if _embedder is not None:
-        return _embedder
-    try:
-        _embedder = init_embeddings(
-            model=settings.AI_EMBED_MODEL,
-            api_key=settings.AI_EMBED_API_KEY,
-            base_url=settings.AI_EMBED_BASE_URL,
+    """构建当前空间下第一个可用提供商的嵌入客户端（连接测试等单次调用场景）"""
+    candidates = ai_embed.candidates(current_space())
+    if not candidates:
+        raise RAGConfigError(
+            "嵌入模型不可用：请检查 .env 中的 AI_EMBED_API_KEY，或等待提供商冷却结束"
         )
+    try:
+        return ai_embed.client(candidates[0])
     except Exception as e:  # noqa: BLE001
         raise RAGError(f"嵌入模型初始化失败：{e}") from e
-    return _embedder
+
+
+def _with_embed(action: str, fn, space: str | None = None):
+    """按优先级调用嵌入提供商，失败自动切换下一个（仅限同一向量空间）
+
+    - 失败即标记冷却（ai_embed.mark_failure），冷却期内不再被选中；
+    - 成功即解除冷却（mark_success）；
+    - 全部不可用时抛 RAGError，附带最后一个错误便于排查。
+    """
+    space = space or current_space()
+    if not ai_embed.providers():
+        raise RAGConfigError("嵌入模型未配置：请先在 .env 填写 AI_EMBED_API_KEY")
+    last_error: Exception | None = None
+    for provider in ai_embed.candidates(space):
+        try:
+            result = fn(ai_embed.client(provider))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("嵌入提供商失败（%s）：%s", provider.display, str(e)[:200])
+            ai_embed.mark_failure(provider, e)
+            last_error = e
+            continue
+        ai_embed.mark_success(provider)
+        return result
+    detail = f"：{str(last_error)[:200]}" if last_error else "（全部提供商处于冷却中，请稍后重试）"
+    raise RAGError(f"{action}失败{detail}")
 
 
 def _client() -> MilvusClient:
@@ -190,29 +253,28 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return dot / (na * nb) if na and nb else 0.0
 
 
-def _embed_chunk_texts(embedder, title: str, chunks: list[str]) -> list[list[float]]:
+def _embed_chunk_texts(space: str | None, title: str, chunks: list[str]) -> list[list[float]]:
     """分块文本向量化（标题拼入块首，增强主题相关性召回）
 
     抽样校验：acedata 偶发整批返回异常向量（与真实结果近乎正交，实测 16 条批量整批异常），
     每次批嵌入后重嵌首条比对（cos > 0.9 视为正常），异常则整批重试；
-    仍异常时报错中止，避免坏向量写入知识库。
+    仍异常时交给 _with_embed 切换到下一个提供商，全部不可用才报错中止，
+    避免坏向量写入知识库。
     """
     inputs = [f"{title}\n{c}" if title else c for c in chunks]
-    for attempt in range(3):
-        try:
-            vectors = embedder.embed_documents(inputs)
-        except Exception as e:  # noqa: BLE001
-            raise RAGError(f"嵌入模型调用失败：{str(e)[:200]}") from e
-        if not vectors:
-            return vectors
-        try:
-            again = embedder.embed_documents([inputs[0]])[0]
-        except Exception as e:  # noqa: BLE001
-            raise RAGError(f"嵌入模型调用失败：{str(e)[:200]}") from e
-        if _cosine(vectors[0], again) > 0.9:
-            return vectors
-        logger.warning("嵌入抽样校验未通过（第 %d 次），整批重试", attempt + 1)
-    raise RAGError("嵌入服务连续返回异常向量（acedata 偶发问题），请稍后重试")
+
+    def run(client):
+        for attempt in range(3):
+            vectors = client.embed_documents(inputs)
+            if not vectors:
+                return vectors
+            again = client.embed_documents([inputs[0]])[0]
+            if _cosine(vectors[0], again) > 0.9:
+                return vectors
+            logger.warning("嵌入抽样校验未通过（第 %d 次），整批重试", attempt + 1)
+        raise RAGError("嵌入服务连续返回异常向量（acedata 偶发问题），请稍后重试")
+
+    return _with_embed("分块向量化", run, space)
 
 
 @_wrap_rag_errors("文章索引")
@@ -234,13 +296,13 @@ def index_article(slug: str, title: str, content: str) -> int:
         _invalidate_bm25()
         return 0
 
-    embedder = make_embedder()
+    space = current_space()
     dim = _collection_dim(client)
     if dim is None:
-        dim = len(embedder.embed_query("维度探测"))
+        dim = len(_with_embed("维度探测", lambda c: c.embed_query("维度探测"), space))
         _ensure_collection(client, dim)
 
-    vectors = _embed_chunk_texts(embedder, title, chunks)
+    vectors = _embed_chunk_texts(space, title, chunks)
     if vectors and len(vectors[0]) != dim:
         raise RAGError(
             f"当前嵌入模型向量维度（{len(vectors[0])}）与知识库集合（{dim}）不一致，"
@@ -290,11 +352,14 @@ def rebuild(articles: list[dict]) -> dict:
     返回 {indexed, chunks, failed: [{slug, error}]}；failed 非空时 indexed 恒为 0，集合保持原样。
     """
     # ① 真实调用一次嵌入 API 提前验证可用（key 失效时快速失败，不触碰 Milvus）
-    embedder = make_embedder()
+    # 重建允许切换向量空间：新集合按主嵌入模型的维度重新创建，成功后写入元数据
+    space = ai_embed.default_space()
+    if not space:
+        raise RAGConfigError("嵌入模型未配置：请先在 .env 填写 AI_EMBED_API_KEY")
     try:
-        probe_vec = embedder.embed_query("维度探测")
-    except Exception as e:  # noqa: BLE001
-        raise RAGError(f"嵌入模型当前不可用（现有知识库未改动）：{str(e)[:200]}") from e
+        probe_vec = _with_embed("嵌入模型探活", lambda c: c.embed_query("维度探测"), space)
+    except RAGError as e:
+        raise RAGError(f"嵌入模型当前不可用（现有知识库未改动）：{e}") from e
 
     # ② 内存中完成全部文章的分块 + 向量化（此阶段不接触 Milvus）
     prepared: list[tuple[str, str, list[str], list[list[float]]]] = []
@@ -307,7 +372,11 @@ def rebuild(articles: list[dict]) -> dict:
             chunks = split_text(str(article.get("content") or ""))
             if not chunks:
                 continue
-            vectors = _embed_chunk_texts(embedder, title, chunks)
+            vectors = _embed_chunk_texts(space, title, chunks)
+            if vectors and len(vectors[0]) != len(probe_vec):
+                raise RAGError(
+                    f"向量维度不一致（{len(vectors[0])} != {len(probe_vec)}），该提供商不可用于本次重建"
+                )
             prepared.append((slug, title or slug, chunks, vectors))
         except Exception as e:  # noqa: BLE001
             logger.warning("RAG 重建准备文章 %s 失败：%s", slug, e)
@@ -331,6 +400,7 @@ def rebuild(articles: list[dict]) -> dict:
     client.insert(collection_name=settings.AI_RAG_COLLECTION, data=rows)
     client.flush(collection_name=settings.AI_RAG_COLLECTION)
     _invalidate_bm25()
+    _write_space(space)
     logger.info("RAG 知识库重建完成：%d 篇文章 / %d 个分块", len(prepared), len(rows))
     return {"indexed": len(prepared), "chunks": len(rows), "failed": []}
 
@@ -423,11 +493,7 @@ def hybrid_search(question: str, top_k: int | None = None) -> dict:
     if not client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
         return {"docs": [], "has_content": False, "best_sim": 0.0}
 
-    embedder = make_embedder()
-    try:
-        query_vec = embedder.embed_query(question)
-    except Exception as e:  # noqa: BLE001
-        raise RAGError(f"嵌入模型调用失败：{str(e)[:200]}") from e
+    query_vec = _with_embed("嵌入模型调用", lambda c: c.embed_query(question))
 
     # ① 向量检索（COSINE 相似度，越大越相关；索引写入时已 flush，直接检索可见）
     vec_docs: list[dict] = []

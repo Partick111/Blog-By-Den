@@ -83,7 +83,7 @@ python manage.py runserver 127.0.0.1:8080
 
 后端已切换为 ASGI（Django Channels + daphne）：`runserver` 实际由 daphne 接管，同一端口同时提供 REST 与 WebSocket（AI 助手流式问答，见 5.8 节）。
 
-数据库连接参数默认值为 `root:root@127.0.0.1:3306/blog_vue_django`；可通过环境变量或 `blog_terminal/.env`（存在时自动加载）覆盖：`MYSQL_DATABASE` / `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_HOST` / `MYSQL_PORT`（配置见 `blog_terminal/blog_terminal/settings.py`）。
+数据库连接参数默认值为 `root:root@127.0.0.1:3306/blog_vue_django`；可通过环境变量或 `blog_terminal/.env`（存在时自动加载）覆盖：`MYSQL_DATABASE` / `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_HOST` / `MYSQL_PORT`（配置见 `blog_terminal/blog_terminal/settings.py`）。`blog_terminal/.env` 是后端凭证的唯一入口（模板见同级 `.env.example`，已被 `.gitignore` 忽略），AI 嵌入模型、Milvus 连接与检索参数也一并在其中维护。
 
 前端开发服务器会把 `/api` 前缀的请求转发到该后端；文章数据仍走本地 mock，不依赖后端也能浏览全站。
 
@@ -97,7 +97,7 @@ docker compose -f <milvus-standalone-docker-compose.yml 所在目录>/milvus-sta
 
 默认连接 `http://127.0.0.1:19530`（可用环境变量 `MILVUS_URI` 覆盖，见 `blog_terminal/blog_terminal/settings.py`）。未启动 Milvus 时浏览文章与登录不受影响，仅 AI 助手与知识库管理不可用。
 
-前端项目当前没有 `.env` 文件，也无需配置任何环境变量即可直接启动（原因见第 5 节）；后端未提供 `.env` 时使用上述默认连接参数。
+前端项目当前没有 `.env` 文件，也无须配置任何环境变量即可直接启动（原因见第 5 节）；后端首次运行先执行 `copy .env.example .env` 并填写 `AI_EMBED_API_KEY`，缺失时仅 AI 问答与知识库管理不可用，浏览文章、登录等其余功能不受影响（数据库参数不填时使用上述默认值）。
 
 ---
 

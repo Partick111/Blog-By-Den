@@ -1,0 +1,112 @@
+# ============================================================================
+# 个人博客生产部署示例：Nginx 终止 TLS + 反代 Django ASGI（含 WebSocket/wss）
+#
+# 链路：
+#   浏览器 --https/wss--> Nginx(443, TLS 终止) --http/ws 内网回环--> daphne(127.0.0.1:8080)
+#
+# 使用方式：
+#   1. 复制本文件到 /etc/nginx/conf.d/blog.conf，替换 blog.example.com / 证书 / 目录路径；
+#   2. 后端启动（在 blog_terminal/ 下，先迁移 collectstatic）：
+#        daphne -b 127.0.0.1 -p 8080 blog_terminal.asgi:application
+#   3. 前端 build 产物（blog/dist）部署到下方 root 指向的目录；
+#   4. .env 配置（详见 .env.example）：
+#        DJANGO_DEBUG=false
+#        DJANGO_ALLOWED_HOSTS=blog.example.com
+#        DJANGO_CSRF_TRUSTED_ORIGINS=https://blog.example.com
+#        CORS_ALLOWED_ORIGINS=https://blog.example.com
+#   5. nginx -t && nginx -s reload
+#
+# 前端代码无需改动：composables/useAiChat.ts 按 location.protocol 自适应
+# （https 页面自动使用 wss://，并复用当前域名路径 /ws/ai/chat/）。
+# ============================================================================
+
+upstream blog_asgi {
+    server 127.0.0.1:8080;
+    keepalive 16;
+}
+
+# HTTP：统一跳转到 HTTPS（避免 ws:// 明文链路被浏览器拦截）
+server {
+    listen 80;
+    listen [::]:80;
+    server_name blog.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name blog.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/blog.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/blog.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 1h;
+
+    # 前端构建产物（blog/dist）
+    root  /var/www/blog/dist;
+    index index.html;
+
+    # 上传体积上限：音频上传上限默认 100MB（与后端 .env 的 MUSIC_UPLOAD_MAX_MB 保持一致）
+    client_max_body_size 100m;
+
+    # 前端 SPA：静态资源命中即返回，其余回退 index.html（history 路由）
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # REST API（认证 / 文章 / 统计 / AI / 音乐）
+    location /api/ {
+        proxy_pass         http://blog_asgi;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_set_header   X-Forwarded-Host  $host;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout    120s;
+    }
+
+    # AI 流式问答 WebSocket（wss 关键段）：
+    # 必须转发 Upgrade / Connection，否则 Nginx 按普通 HTTP 处理，握手直接 400；
+    # Sec-WebSocket-Protocol 用于透传子协议（当前未启用，保留以便扩展）。
+    location /ws/ {
+        proxy_pass         http://blog_asgi;
+        proxy_http_version 1.1;
+        proxy_set_header   Upgrade              $http_upgrade;
+        proxy_set_header   Connection           "upgrade";
+        proxy_set_header   Host                 $host;
+        proxy_set_header   X-Real-IP            $remote_addr;
+        proxy_set_header   X-Forwarded-For      $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto    $scheme;
+        proxy_set_header   X-Forwarded-Host     $host;
+        proxy_set_header   Sec-WebSocket-Protocol $http_sec_websocket_protocol;
+        # 流式回答 + 联网搜索可能持续数分钟：读超时放宽，避免长回答被中途掐断
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+        proxy_buffering    off;
+    }
+
+    # Django 静态资源（admin 样式等，collectstatic 输出目录）
+    location /static/ {
+        alias /var/www/blog/static/;
+        expires 7d;
+        access_log off;
+    }
+
+    # 用户上传文件（音频等，MEDIA_ROOT）
+    location /media/ {
+        alias /var/www/blog/media/;
+        expires 7d;
+        add_header Accept-Ranges bytes;
+    }
+
+    # 静态资源缓存（Vite 产物带 hash，可长缓存）
+    location /assets/ {
+        expires 30d;
+        add_header Cache-Control "public, immutable";
+    }
+}

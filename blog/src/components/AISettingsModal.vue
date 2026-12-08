@@ -44,7 +44,7 @@ import {
 } from '@/api/ai'
 import { getBlogDetail, getBlogIndex } from '@/api/blog'
 import { useAuthStore } from '@/stores/auth'
-import { htmlToPlainText, markdownToPlainText } from '@/stores/local-articles'
+import { articlePlainText } from '@/utils/article-text'
 
 /** 由父组件控制显隐：<AISettingsModal v-model:open="show" /> */
 const visible = defineModel<boolean>('open', { default: false })
@@ -241,9 +241,8 @@ async function doRebuild() {
     for (const item of index) {
       try {
         const post = await getBlogDetail(item.slug)
-        const content = post.raw
-          ? markdownToPlainText(post.raw)
-          : htmlToPlainText(post.html)
+        // 原始正文优先（Markdown 源码 / 未增强的富文本 HTML），按 format 剥离标记
+        const content = articlePlainText(post.raw ?? post.html, post.format ?? 'markdown')
         if (content.trim()) {
           articles.push({ slug: item.slug, title: item.title || post.config?.title || item.slug, content })
         }

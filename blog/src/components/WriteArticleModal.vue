@@ -2,16 +2,22 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Editor from '@tinymce/tinymce-vue'
 import { ragIndexArticle } from '@/api/ai'
+import { createArticle } from '@/api/blog'
 import categoriesJson from '@/mocks/categories.json'
-import { htmlToPlainText, useLocalArticlesStore } from '@/stores/local-articles'
+import { htmlToPlainText } from '@/utils/article-text'
 import { useAuthStore } from '@/stores/auth'
 import { makeTinyMceInit } from '@/utils/tinymce'
-import type { Category, LocalArticle } from '@/types/blog'
+import type { Category } from '@/types/blog'
+
+/** 发布成功事件：携带服务端生成的 slug 与标题（用于首页提示） */
+export interface PublishedArticle {
+  slug: string
+  title: string
+}
 
 const visible = defineModel<boolean>({ default: false })
-const emit = defineEmits<{ published: [article: LocalArticle] }>()
+const emit = defineEmits<{ published: [article: PublishedArticle] }>()
 
-const store = useLocalArticlesStore()
 const auth = useAuthStore()
 const categories = categoriesJson as Category[]
 
@@ -73,26 +79,28 @@ function publish() {
   void publishFlow(trimmedTitle, plainText)
 }
 
-/** 发布流程：本地保存 → 同步 AI 知识库（RAG）→ 提示并延时关闭 */
+/** 发布流程：服务端入库 → 同步 AI 知识库（RAG）→ 提示并延时关闭 */
 async function publishFlow(trimmedTitle: string, plainText: string) {
   try {
-    const article = store.addArticle({
+    const article = await createArticle({
       title: trimmedTitle,
       category: category.value,
-      content: content.value
+      content: content.value,
+      format: 'html'
     })
-    emit('published', article)
+    const articleTitle = article.config?.title || trimmedTitle
+    emit('published', { slug: article.slug, title: articleTitle })
     title.value = ''
     category.value = ''
     content.value = ''
     // 同步 AI 知识库（RAG）：失败不阻塞发布结果，提示可稍后在设置中重建
     let ragNote = '，已同步到 AI 知识库'
     try {
-      await ragIndexArticle({ slug: article.slug, title: article.title, content: plainText })
+      await ragIndexArticle({ slug: article.slug, title: articleTitle, content: plainText })
     } catch {
       ragNote = '（AI 知识库同步失败，可稍后在 AI 设置中重建）'
     }
-    success.value = `《${article.title}》发布成功${ragNote}`
+    success.value = `《${articleTitle}》发布成功${ragNote}`
     window.setTimeout(() => {
       visible.value = false
     }, 1500)

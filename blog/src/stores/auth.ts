@@ -38,7 +38,7 @@ interface AuthResponse {
   user?: { id?: number; username?: string; is_superuser?: boolean }
 }
 
-export interface AuthUser extends StoredAuthUser {}
+export type AuthUser = StoredAuthUser
 
 interface LocalAccount {
   username: string
@@ -159,8 +159,10 @@ export const useAuthStore = defineStore('auth', () => {
       const { data } = await client.post<AuthResponse>(url, { username, password })
       return data
     } catch (e) {
-      if (isAxiosError(e)) throw new Error(e.response?.data?.detail || '网络异常，请稍后重试')
-      throw e instanceof Error ? e : new Error('操作失败，请稍后重试')
+      if (isAxiosError(e)) {
+        throw new Error(e.response?.data?.detail || '网络异常，请稍后重试', { cause: e })
+      }
+      throw e instanceof Error ? e : new Error('操作失败，请稍后重试', { cause: e })
     }
   }
 

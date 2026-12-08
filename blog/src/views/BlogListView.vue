@@ -12,18 +12,23 @@ const loading = ref(true)
 const read = useReadArticlesStore()
 
 const keyword = ref('')
-const submitted = ref('')
 
-onMounted(async () => {
-  read.load()
+/** 拉取列表：关键词由后端数据库检索（标题 / 摘要 / slug） */
+async function loadItems(search = '') {
+  loading.value = true
   try {
-    items.value = await getBlogIndex()
+    items.value = await getBlogIndex(search)
     void loadStats(items.value.map(item => item.slug))
   } catch {
     items.value = []
   } finally {
     loading.value = false
   }
+}
+
+onMounted(() => {
+  read.load()
+  void loadItems()
 })
 
 /** 批量拉取浏览量/点赞数并合并到列表项（失败静默降级：不展示统计，不影响列表） */
@@ -40,27 +45,16 @@ async function loadStats(slugs: string[]) {
   }
 }
 
-const filteredItems = computed(() => {
-  const kw = submitted.value.toLowerCase()
-  if (!kw) return items.value
-  return items.value.filter(
-    item =>
-      (item.title || '').toLowerCase().includes(kw) ||
-      (item.summary || '').toLowerCase().includes(kw) ||
-      item.slug.toLowerCase().includes(kw)
-  )
-})
-
-/** 点击「搜索」按钮或回车才提交关键词、触发过滤 */
+/** 点击「搜索」按钮或回车：提交关键词，由后端重新检索后渲染列表 */
 function doSearch() {
-  submitted.value = keyword.value.trim()
+  void loadItems(keyword.value.trim())
 }
 
 /** 分类归属：以文章 categories 的首个分类为准 */
 type CategoryKey = 'fullstack' | 'videoclip' | 'ai'
 
 function itemsOfCategory(key: CategoryKey): BlogIndexItem[] {
-  return filteredItems.value.filter(item => item.categories?.[0] === key)
+  return items.value.filter(item => item.categories?.[0] === key)
 }
 
 /** 三个分块各自的数据：全栈（主卡）/ 视频剪辑 / AI，篇数由各自长度实时统计 */
@@ -102,7 +96,7 @@ const aiItems = computed(() => itemsOfCategory('ai'))
 
     <!-- 空状态 -->
     <div
-      v-else-if="filteredItems.length === 0"
+      v-else-if="items.length === 0"
       class="card relative px-6 py-3 text-sm text-secondary"
     >
       暂无匹配的文章

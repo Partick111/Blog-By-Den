@@ -15,6 +15,8 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+from django.conf import settings
+from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
 
@@ -23,3 +25,7 @@ urlpatterns = [
     # 业务接口统一挂载在 /api/ 下（前端 Vite dev 代理同路径转发）
     path("api/", include("blog.urls")),
 ]
+
+if settings.DEBUG:
+    # 开发期由 Django 直接提供媒体文件（音乐等）；生产由 Nginx alias 提供
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

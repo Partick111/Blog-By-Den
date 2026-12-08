@@ -22,3 +22,5 @@ lxml>=6.0
 # ===== 实时流式（AI 助手 WebSocket：Django Channels + daphne ASGI）=====
 channels>=4.3
 daphne>=4.2
+# 可选：多进程 / 多实例部署的共享通道层，启用时设置 CHANNEL_LAYER_BACKEND=redis
+# channels-redis>=4.2
