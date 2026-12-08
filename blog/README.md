@@ -187,8 +187,7 @@ blog/
 | 文件 | 常量 | 当前值 | 说明 |
 | --- | --- | --- | --- |
 | `src/api/client.ts` | `API_BASE` | `VITE_API_BASE_URL`，默认 `'/api'` | axios 实例 baseURL（经 Vite 代理到 8080） |
-| `src/stores/auth.ts` | `ENABLE_REMOTE_AUTH` | `true` | 登录/注册走真实后端；`false` 为已归档的本地占位分支（默认不使用） |
-| `src/stores/auth.ts` | `AUTH_LOGIN_ENDPOINT` 等 | `'/auth/login/'` 等 | 相对 `API_BASE=/api`；登录/注册 `POST { username, password }` → `{ token, refresh, user }`，`/auth/me/` 受保护、`/auth/logout/` 登出 |
+| `src/stores/auth.ts` | `AUTH_LOGIN_ENDPOINT` 等 | `'/auth/login/'` 等 | 相对 `API_BASE=/api`；登录/注册 `POST { username, password }` → `{ token, refresh, user }`，`/auth/me/` 受保护、`/auth/logout/` 登出；认证全部走后端，无本地占位分支 |
 | `src/components/AIChatEntry.vue` | — | — | AI 助手面板：WebSocket 流式问答（左上角图标菜单：新建对话 / 历史记录；历史会话可进入继续聊 / 删除 / 返回）、回答来源展示、标题栏「设置」按钮（仅登录可见，打开 AISettingsModal） |
 | `src/composables/useAiChat.ts` | — | — | AI 流式对话 composable：WS 连接与重连、token 流式渲染（done 以完整回复覆盖）、会话（thread_id）管理、4401 凭证过期引导重新登录 |
 | `src/api/ai.ts` | — | — | AI 助手接口封装：问答（REST 兜底）、模型配置（读 / 存 / 测试）、知识库（索引 / 删除 / 重建 / 状态）、会话历史（列表 / 详情 / 删除），已全部接入真实后端 |
@@ -396,7 +395,6 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 | `yysuni_life_added` / `yysuni_life_overrides` / `yysuni_life_removed` | 生活记录：博主新增的动态 / 对默认记录的编辑覆盖（id → 记录）/ 被删除的默认记录 id 列表 |
 | `yysuni_projects_added` / `yysuni_projects_overrides` / `yysuni_projects_removed` | 我的项目：博主新增项目 / 编辑覆盖（id → 项目）/ 被删除的默认项目 id 列表 |
 | `blog-auth-user` | 当前登录用户（用户名、JWT token/refresh、登录时间），后端认证凭据 |
-| `blog-auth-accounts` | 本地占位账号表（仅 `ENABLE_REMOTE_AUTH=false` 时使用，默认不再写入） |
 | `yysuni_blog_` | 前两处前缀常量（`BLOG_SLUG_KEY`），非独立键 |
 
 **Q9：`dist/` 和 `node_modules/` 需要一起交接吗？**

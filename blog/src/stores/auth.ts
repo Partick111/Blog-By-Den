@@ -10,19 +10,15 @@ import {
   type StoredAuthUser
 } from '@/utils/auth-storage'
 
-/* ===== 认证接入开关与端点 ===== */
-/** 接入真实后端认证时置 true；false 走本地占位逻辑（无后端请求）。
+/* ===== 认证端点（全部走后端，无本地占位分支）===== */
+/** 后端认证端点（相对 API_BASE=/api）；POST { username, password } → { token, refresh, user }
  *  已接入 Django（blog_terminal/）：注册/登录/me/登出见 blog/urls.py，
- *  开发期请求经 vite 代理 /api → http://127.0.0.1:8000（见 vite.config.ts）。 */
-const ENABLE_REMOTE_AUTH = true
-/** 后端认证端点（相对 API_BASE=/api）；POST { username, password } → { token, refresh, user } */
+ *  开发期请求经 vite 代理 /api → http://127.0.0.1:8080（见 vite.config.ts）。 */
 const AUTH_LOGIN_ENDPOINT = '/auth/login/'
 const AUTH_REGISTER_ENDPOINT = '/auth/register/'
 /** GET → { id, username, is_superuser }，受保护：token 失效返回 401 */
 const AUTH_ME_ENDPOINT = '/auth/me/'
 const AUTH_LOGOUT_ENDPOINT = '/auth/logout/'
-/* 本地占位账号表 key：仅 ENABLE_REMOTE_AUTH=false 时使用；接入后端后不再读写 */
-const ACCOUNTS_KEY = 'blog-auth-accounts'
 /* 说明：本 store 不内置任何预置测试账号；注册仅创建普通读者用户，不涉及博主身份——博主账号需到后台开通。 */
 /* ========================================================================= */
 
@@ -39,12 +35,6 @@ interface AuthResponse {
 }
 
 export type AuthUser = StoredAuthUser
-
-interface LocalAccount {
-  username: string
-  password: string
-  createdAt: number
-}
 
 /** 本地预检 JWT 是否已过期（解析 payload.exp；最终以服务端 401 为准） */
 function isTokenExpired(token: string): boolean {
@@ -85,7 +75,6 @@ export const useAuthStore = defineStore('auth', () => {
       return
     }
     user.value = stored
-    if (!ENABLE_REMOTE_AUTH) return
     try {
       const { data } = await client.get<{ username?: string; is_superuser?: boolean }>(
         AUTH_ME_ENDPOINT
@@ -110,24 +99,6 @@ export const useAuthStore = defineStore('auth', () => {
       else clearStoredAuthUser()
     } catch {
       /* localStorage 不可用时忽略，仅内存态生效 */
-    }
-  }
-
-  function readAccounts(): LocalAccount[] {
-    try {
-      const raw = localStorage.getItem(ACCOUNTS_KEY)
-      const parsed = raw ? JSON.parse(raw) : []
-      return Array.isArray(parsed) ? (parsed as LocalAccount[]) : []
-    } catch {
-      return []
-    }
-  }
-
-  function writeAccounts(list: LocalAccount[]) {
-    try {
-      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list))
-    } catch {
-      throw new Error('本地存储写入失败，可能已超出浏览器容量限制')
     }
   }
 
@@ -170,27 +141,18 @@ export const useAuthStore = defineStore('auth', () => {
 
   /**
    * 登录。成功写入登录态（localStorage 持久化），失败抛出带提示文案的 Error（由弹窗展示）。
-   * ENABLE_REMOTE_AUTH=false 时走本地占位分支（无后端请求）。
    */
   async function login(rawUsername: string, rawPassword: string): Promise<void> {
     const username = rawUsername.trim()
     assertCredentials(username, rawPassword)
 
-    if (ENABLE_REMOTE_AUTH) {
-      const data = await postAuth(AUTH_LOGIN_ENDPOINT, username, rawPassword)
-      applySession({
-        username: data.user?.username ?? username,
-        token: data.token,
-        refresh: data.refresh,
-        isSuperuser: data.user?.is_superuser
-      })
-      return
-    }
-
-    // 本地占位：仅校验用户自行注册过的账号（无任何预置账号）
-    const hit = readAccounts().find(item => item.username.toLowerCase() === username.toLowerCase())
-    if (!hit || hit.password !== rawPassword) throw new Error('用户名或密码错误')
-    applySession({ username: hit.username, token: `local-${Date.now()}` })
+    const data = await postAuth(AUTH_LOGIN_ENDPOINT, username, rawPassword)
+    applySession({
+      username: data.user?.username ?? username,
+      token: data.token,
+      refresh: data.refresh,
+      isSuperuser: data.user?.is_superuser
+    })
   }
 
   /** 注册（仅普通读者用户，不涉及博主身份）：成功后直接进入登录态 */
@@ -198,23 +160,13 @@ export const useAuthStore = defineStore('auth', () => {
     const username = rawUsername.trim()
     assertCredentials(username, rawPassword)
 
-    if (ENABLE_REMOTE_AUTH) {
-      const data = await postAuth(AUTH_REGISTER_ENDPOINT, username, rawPassword)
-      applySession({
-        username: data.user?.username ?? username,
-        token: data.token,
-        refresh: data.refresh,
-        isSuperuser: data.user?.is_superuser
-      })
-      return
-    }
-
-    const accounts = readAccounts()
-    if (accounts.some(item => item.username.toLowerCase() === username.toLowerCase())) {
-      throw new Error('该用户名已被注册，请更换用户名或直接登录')
-    }
-    writeAccounts([...accounts, { username, password: rawPassword, createdAt: Date.now() }])
-    applySession({ username, token: `local-${Date.now()}` })
+    const data = await postAuth(AUTH_REGISTER_ENDPOINT, username, rawPassword)
+    applySession({
+      username: data.user?.username ?? username,
+      token: data.token,
+      refresh: data.refresh,
+      isSuperuser: data.user?.is_superuser
+    })
   }
 
   /**
@@ -224,7 +176,6 @@ export const useAuthStore = defineStore('auth', () => {
   async function logout(): Promise<void> {
     user.value = null
     persistUser()
-    if (!ENABLE_REMOTE_AUTH) return
     try {
       await client.post(AUTH_LOGOUT_ENDPOINT)
     } catch {
