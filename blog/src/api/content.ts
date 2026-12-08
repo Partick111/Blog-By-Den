@@ -7,7 +7,8 @@
  * - 列表顺序由后端保证：项目（sort_order）、生活记录（-date, -id）、分享链接（sort_order）。
  */
 import { isAxiosError } from 'axios'
-import { request } from './client'
+import { API_BASE, request } from './client'
+import { readStoredToken } from '@/utils/auth-storage'
 import type {
   AboutContent,
   LifeRecord,
@@ -69,6 +70,33 @@ export function updateLifeRecord(id: number, input: LifeRecordInput) {
 /** 删除记录（物理删除） */
 export function deleteLifeRecord(id: number) {
   return request<{ ok: boolean; id: number }>({ url: `/life/${id}/`, method: 'DELETE' })
+}
+
+/**
+ * 上传生活记录配图（multipart + JWT，仅博主）；
+ * 成功返回图片访问 URL（/media/life/...，留在记录的 images 数组中随记录保存）。
+ */
+export async function uploadLifeImage(file: File): Promise<string> {
+  const form = new FormData()
+  form.append('file', file, file.name)
+  const token = readStoredToken()
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}/life/upload/`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form
+    })
+  } catch {
+    throw new Error('后端不可达，请确认服务已启动')
+  }
+  const data = (await res.json().catch(() => null)) as {
+    ok?: boolean
+    detail?: string
+    image?: { url?: string }
+  } | null
+  if (res.ok && data?.ok && data.image?.url) return data.image.url
+  throw new Error(data?.detail ?? `HTTP ${res.status}`)
 }
 
 /* -------------------- 分享链接 -------------------- */

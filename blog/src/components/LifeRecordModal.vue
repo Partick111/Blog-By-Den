@@ -3,13 +3,14 @@
  * LifeRecordModal.vue —— 「生活记录」新增 / 编辑弹窗
  *
  * 由生活记录页 LifeView 的「添加动态」/ 每条记录的编辑按钮打开（仅博主可见入口）；
- * 字段：日期（默认今天）/ 标题（必填）/ 心情 emoji（可选）/ 正文（必填）/ 配图 URL（可选，每行一个）。
+ * 字段：日期（默认今天）/ 标题（必填）/ 心情 emoji（可选）/ 正文（必填）/ 配图（可选，多选上传到服务端媒体库）。
  * record 为空时新增，否则编辑现有记录；提交写入后端接口（仅博主），成功后关闭并 emit('saved')。
  * 交互与视觉：对齐 ShareLinkModal（Esc / 遮罩关闭、玻璃质感弹窗）。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { NotebookPen, X } from 'lucide-vue-next'
+import { ImagePlus, Loader2, NotebookPen, X } from 'lucide-vue-next'
 import { useLifeRecordsStore, type LifeRecord } from '@/stores/life-records'
+import { uploadLifeImage } from '@/api/content'
 
 const visible = defineModel<boolean>('open', { default: false })
 /** 编辑目标：null 表示新增 */
@@ -24,11 +25,39 @@ const date = ref('')
 const title = ref('')
 const mood = ref('')
 const content = ref('')
-/** 配图 URL：每行一个 */
-const imagesText = ref('')
+/** 配图 URL 列表（上传成功后自动追加，可逐张移除） */
+const images = ref<string[]>([])
 const error = ref('')
 /** 提交中：禁用保存按钮，避免重复请求 */
 const saving = ref(false)
+
+/* ---- 配图上传（仅博主，权限由后端校验） ---- */
+const fileInput = ref<HTMLInputElement | null>(null)
+const uploading = ref(false)
+
+function pickImages() {
+  if (uploading.value) return
+  fileInput.value?.click()
+}
+
+async function onImagesPicked(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = '' // 允许再次选择同一文件
+  if (!files.length) return
+  uploading.value = true
+  error.value = ''
+  try {
+    for (const file of files) {
+      const url = await uploadLifeImage(file)
+      images.value.push(url)
+    }
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '图片上传失败，请稍后重试'
+  } finally {
+    uploading.value = false
+  }
+}
 
 /** 本地日期 YYYY-MM-DD（避免 toISOString 的时区偏移） */
 function todayLocal(): string {
@@ -60,17 +89,12 @@ async function submit() {
     return
   }
 
-  const images = imagesText.value
-    .split('\n')
-    .map(line => line.trim())
-    .filter(Boolean)
-
   const payload = {
     date: finalDate,
     title: finalTitle,
     content: finalContent,
     mood: mood.value.trim(),
-    images
+    images: [...images.value]
   }
 
   saving.value = true
@@ -100,13 +124,13 @@ watch(visible, v => {
     title.value = props.record.title
     mood.value = props.record.mood ?? ''
     content.value = props.record.content
-    imagesText.value = (props.record.images ?? []).join('\n')
+    images.value = [...(props.record.images ?? [])]
   } else {
     date.value = todayLocal()
     title.value = ''
     mood.value = ''
     content.value = ''
-    imagesText.value = ''
+    images.value = []
   }
 })
 
@@ -212,13 +236,48 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               />
             </div>
             <div>
-              <span class="text-secondary mb-1 block text-xs">配图（可选，每行一个图片路径）</span>
-              <textarea
-                v-model="imagesText"
-                rows="2"
-                placeholder="/images/art/cat.png"
-                class="text-primary w-full resize-none rounded-2xl border px-3 py-2 text-sm leading-relaxed outline-none"
-                style="background-color: var(--color-card)"
+              <span class="text-secondary mb-1 block text-xs">配图（可选，可多选上传）</span>
+              <!-- 已选配图：缩略图预览，悬停可移除（仅从记录中移除，不影响已上传文件） -->
+              <div v-if="images.length" class="mb-2 grid grid-cols-4 gap-2">
+                <div
+                  v-for="(img, i) in images"
+                  :key="`${img}-${i}`"
+                  class="group relative"
+                >
+                  <img
+                    :src="img"
+                    :alt="`配图 ${i + 1}`"
+                    class="h-16 w-full rounded-xl border object-cover"
+                    style="border-color: var(--color-border)"
+                  />
+                  <button
+                    type="button"
+                    class="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100"
+                    title="移除这张图"
+                    aria-label="移除配图"
+                    @click="images.splice(i, 1)"
+                  >
+                    <X :size="10" />
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="text-secondary hover:text-brand flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                :disabled="uploading"
+                @click="pickImages"
+              >
+                <Loader2 v-if="uploading" :size="12" class="animate-spin" />
+                <ImagePlus v-else :size="12" />
+                {{ uploading ? '上传中…' : '上传图片' }}
+              </button>
+              <input
+                ref="fileInput"
+                type="file"
+                multiple
+                accept=".jpg,.jpeg,.png,.webp,.gif,image/jpeg,image/png,image/webp,image/gif"
+                class="hidden"
+                @change="onImagesPicked"
               />
             </div>
           </div>

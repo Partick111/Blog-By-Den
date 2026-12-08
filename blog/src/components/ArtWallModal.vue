@@ -296,15 +296,15 @@ watch(visible, v => {
 </template>
 
 <style scoped>
-/* 全屏面板背景：白天用页面底色；夜间 --color-bg 是 transparent，用不透明深色兜底
+/* 全屏面板背景：白天浅色 50% 透明，夜间深色 50% 透明，让下层星空/页面氛围隐约透出
    （这里不用 backdrop-filter，避免夜间滚动时逐帧重采样卡顿）
    注意：夜间规则必须整体放进 :global()，否则编译后 .artwall-panel 会被截掉，
    变成给 html 设背景，面板仍拿 transparent。 */
 .artwall-panel {
-  background-color: var(--color-bg);
+  background-color: rgba(238, 238, 238, 0.5);
 }
 :global(html.night .artwall-panel) {
-  background-color: #0b1222;
+  background-color: rgba(11, 18, 34, 0.5);
 }
 
 .artwall-modal-enter-active {

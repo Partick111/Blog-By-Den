@@ -15,6 +15,7 @@ from .content import (
 )
 from .music import MusicDeleteView, MusicListView, MusicUploadView
 from .art import ArtCoverView, ArtDeleteView, ArtListView, ArtUploadView
+from .life_media import LifeImageUploadView
 
 urlpatterns = [
     # 认证
@@ -43,6 +44,7 @@ urlpatterns = [
     path("projects/", ProjectListView.as_view(), name="project-list"),
     path("projects/<int:pk>/", ProjectDetailView.as_view(), name="project-detail"),
     path("life/", LifeRecordListView.as_view(), name="life-list"),
+    path("life/upload/", LifeImageUploadView.as_view(), name="life-upload"),
     path("life/<int:pk>/", LifeRecordDetailView.as_view(), name="life-detail"),
     path("share/", ShareLinkListView.as_view(), name="share-list"),
     path("share/<int:pk>/", ShareLinkDetailView.as_view(), name="share-detail"),
