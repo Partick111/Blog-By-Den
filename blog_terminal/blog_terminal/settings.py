@@ -259,6 +259,10 @@ AI_EMBED_API_KEY = env("AI_EMBED_API_KEY", default="")
 # 注意：base_url 只需根地址（openai SDK 会自动追加 /embeddings），
 # 不要填完整端点（如 https://api.acedata.cloud/openai/embeddings），否则会请求 .../embeddings/embeddings 导致 404
 AI_EMBED_BASE_URL = env("AI_EMBED_BASE_URL", default="https://api.acedata.cloud/openai")
+# 是否由 LangChain 用 tiktoken 把文本切成 token 数组再发送（OpenAIEmbeddings 默认开启）。
+# acedata 不接受 token 数组输入（实测返回 500 No valid account found，字符串 input 正常），
+# 故默认关闭：直接发送原文字符串，兼容各家 OpenAI 兼容代理。
+AI_EMBED_CTX_LENGTH = env.bool("AI_EMBED_CTX_LENGTH", default=False)
 
 # ===== 备用嵌入提供商（可选，主提供商故障时降级） =====
 # 启用条件：AI_EMBED_FALLBACK_ENABLED=True 且 AI_EMBED_FALLBACK_API_KEY 非空；

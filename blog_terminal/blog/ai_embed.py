@@ -66,6 +66,7 @@ def providers() -> list[EmbedProvider]:
                 model=settings.AI_EMBED_MODEL,
                 api_key=settings.AI_EMBED_API_KEY,
                 base_url=settings.AI_EMBED_BASE_URL,
+                ctx_length=settings.AI_EMBED_CTX_LENGTH,
             )
         )
     if settings.AI_EMBED_FALLBACK_ENABLED and settings.AI_EMBED_FALLBACK_API_KEY:
