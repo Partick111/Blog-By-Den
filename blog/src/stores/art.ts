@@ -20,6 +20,8 @@ export interface ArtImage {
   file: string
   /** 访问路径（/media/art/文件名，生产由 Nginx alias 提供） */
   url: string
+  /** 缩略图路径（服务端生成的压缩版，列表展示用；空串表示无缩略图，回退原图） */
+  thumb?: string
 }
 
 /** 校验单张照片形状，过滤损坏项 */
@@ -27,7 +29,11 @@ function sanitizeImage(input: unknown): ArtImage | null {
   if (!input || typeof input !== 'object') return null
   const item = input as Partial<ArtImage>
   if (typeof item.file !== 'string' || typeof item.url !== 'string') return null
-  return { file: item.file, url: item.url }
+  return {
+    file: item.file,
+    url: item.url,
+    thumb: typeof item.thumb === 'string' ? item.thumb : ''
+  }
 }
 
 export const useArtStore = defineStore('art', () => {

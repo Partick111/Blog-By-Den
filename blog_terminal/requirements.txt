@@ -7,6 +7,8 @@ django-cors-headers>=4.9
 mysqlclient>=2.2
 # 环境变量读取（settings.py 中 env()，支持根目录 .env）
 django-environ>=0.14
+# 图片处理（照片墙缩略图生成，见 blog/art.py）
+Pillow>=10.0
 # ===== AI / RAG（LangChain + LangGraph + Milvus 向量库）=====
 langchain>=1.4
 langgraph>=1.2

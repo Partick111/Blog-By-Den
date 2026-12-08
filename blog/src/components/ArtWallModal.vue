@@ -26,13 +26,16 @@ const artStore = useArtStore()
 /** 照片墙单张：服务端上传的图带 file（可删除），内置图只有 key/url */
 interface WallItem {
   key: string
+  /** 原图（大图预览用） */
   url: string
+  /** 缩略图（瀑布流展示用，体积远小于原图；空时回退 url） */
+  thumb?: string
   file?: string
 }
 
 /** 合并渲染列表：服务端上传（新图在前）+ 内置图 */
 const wallImages = computed<WallItem[]>(() => [
-  ...artStore.images.map(i => ({ key: `media:${i.file}`, url: i.url, file: i.file })),
+  ...artStore.images.map(i => ({ key: `media:${i.file}`, url: i.url, thumb: i.thumb, file: i.file })),
   ...images.value.map(i => ({ key: `builtin:${i.id}`, url: i.url }))
 ])
 
@@ -210,9 +213,10 @@ watch(visible, v => {
               class="group relative mb-3 break-inside-avoid md:mb-4"
             >
               <img
-                :src="img.url"
+                :src="img.thumb || img.url"
                 :alt="`照片墙图片 ${img.key}`"
                 loading="lazy"
+                decoding="async"
                 class="w-full cursor-zoom-in rounded-2xl object-cover shadow-sm transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
                 @click="preview = img.url"
               />

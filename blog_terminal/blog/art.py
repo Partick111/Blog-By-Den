@@ -6,6 +6,12 @@
 - 开发：DEBUG=True 时 Django 直接 serve media，Vite dev 代理 /media 转发到后端
 - 生产：Nginx alias 提供静态文件（deploy/nginx.conf.example），daphne 不参与
 
+缩略图（加载性能）：
+- 上传时（及首次列表扫描时对存量图补生成）用 Pillow 生成长边 ≤960px 的 JPEG 缩略图，
+  存 media/art/thumbs/<stem>.jpg；列表接口同时返回原图 url 与缩略图 thumb，
+  前端瀑布流用 thumb 展示、点开预览才加载原图——大幅减少首屏流量（原图动辄数 MB）。
+- GIF（可能是动图）不生成截图缩略图，thumb 为空时前端回退原图。
+
 前端使用：首页 art 卡片点击打开全屏照片墙（ArtWallModal），
 服务端图片与本在 site-content 登记的 public 图片合并展示。
 """
@@ -16,6 +22,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from django.conf import settings
+from PIL import Image, ImageOps
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -28,6 +35,11 @@ from .permissions import require_superuser
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 IMAGE_EXTS_TEXT = "jpg / png / webp / gif"
 
+# 缩略图参数：长边 960px / JPEG 质量 78（照片墙列宽约 200-400px，两倍屏足够清晰）
+THUMB_DIR = "thumbs"
+THUMB_MAX_SIDE = 960
+THUMB_QUALITY = 78
+
 
 def art_root() -> Path:
     return Path(settings.MEDIA_ROOT) / settings.ART_DIR
@@ -35,6 +47,55 @@ def art_root() -> Path:
 
 def art_url(name: str) -> str:
     return f"{settings.MEDIA_URL.rstrip('/')}/{settings.ART_DIR}/{quote(name)}"
+
+
+def thumbs_root() -> Path:
+    return art_root() / THUMB_DIR
+
+
+def thumb_name(name: str) -> str:
+    """缩略图文件名：统一转 .jpg（原图可能是 png/webp，统一 JPEG 体积更小）"""
+    return f"{os.path.splitext(name)[0]}.jpg"
+
+
+def thumb_url(name: str) -> str:
+    return (
+        f"{settings.MEDIA_URL.rstrip('/')}/{settings.ART_DIR}/{THUMB_DIR}/{quote(thumb_name(name))}"
+    )
+
+
+def ensure_thumb(name: str) -> bool:
+    """生成（或复用）一张图的缩略图，返回缩略图是否可用。
+
+    - 缩略图已存在且不旧于原图时直接复用（ms 级开销）；
+    - GIF 可能是动图，不生成静态截图缩略图（返回 False，前端回退原图）；
+    - 兼容手机照片的 EXIF 旋转（exif_transpose），透明图转白底 RGB。
+    """
+    src = art_root() / name
+    if not src.is_file() or src.suffix.lower() == ".gif":
+        return False
+    dest = thumbs_root() / thumb_name(name)
+    try:
+        if dest.is_file() and dest.stat().st_mtime >= src.stat().st_mtime:
+            return True
+        with Image.open(src) as im:
+            im = ImageOps.exif_transpose(im)
+            im.thumbnail((THUMB_MAX_SIDE, THUMB_MAX_SIDE))
+            if im.mode in ("RGBA", "LA", "P"):
+                # 透明背景铺白底，避免 JPEG 保存变黑
+                rgba = im.convert("RGBA")
+                im = Image.new("RGB", rgba.size, (255, 255, 255))
+                im.paste(rgba, mask=rgba.split()[3])
+            elif im.mode != "RGB":
+                im = im.convert("RGB")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(dest.name + ".tmp")
+            im.save(tmp, "JPEG", quality=THUMB_QUALITY, optimize=True)
+            os.replace(tmp, dest)
+        return True
+    except Exception:  # noqa: BLE001
+        # 缩略图失败不影响原图使用（前端会回退原图）
+        return False
 
 
 def _valid_name(name: str) -> bool:
@@ -54,13 +115,19 @@ def _valid_cover_url(url: str) -> bool:
 
 
 def build_art_list() -> list[dict]:
-    """扫描照片墙目录，按修改时间倒序（新上传的在前）"""
+    """扫描照片墙目录，按修改时间倒序（新上传的在前）；顺带为存量图补生成缩略图"""
     root = art_root()
     if not root.is_dir():
         return []
     files = [p for p in root.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS]
     files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return [{"file": p.name, "url": art_url(p.name)} for p in files]
+    items = []
+    for p in files:
+        item = {"file": p.name, "url": art_url(p.name), "thumb": ""}
+        if ensure_thumb(p.name):
+            item["thumb"] = thumb_url(p.name)
+        items.append(item)
+    return items
 
 
 # -------------------- 视图 --------------------
@@ -107,8 +174,9 @@ class ArtUploadView(APIView):
         except OSError as exc:
             return Response({"detail": f"写入失败：{exc}"}, status=500)
 
+        thumb = thumb_url(final_name) if ensure_thumb(final_name) else ""
         return Response(
-            {"ok": True, "image": {"file": final_name, "url": art_url(final_name)}},
+            {"ok": True, "image": {"file": final_name, "url": art_url(final_name), "thumb": thumb}},
             status=201,
         )
 
@@ -134,6 +202,8 @@ class ArtDeleteView(APIView):
             target.unlink()
         except OSError as exc:
             return Response({"detail": f"删除失败：{exc}"}, status=500)
+        # 连带删除缩略图（不存在时忽略）
+        (thumbs_root() / thumb_name(name)).unlink(missing_ok=True)
 
         # 被删的若是当前首页封面，一并清空，避免首页展示裂图
         cover = ArtCover.objects.first()

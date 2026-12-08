@@ -42,10 +42,13 @@ const artStyle = computed(() => ({
 
 /* ---- 美术图（art-card） ---- */
 /* 优先展示博主在照片墙设置的首页封面（/api/art/cover/），
-   未设置时回退 site-content 的 currentArtImageId 内置配置；
+   有缩略图时用缩略图（首屏更快），未设置时回退 site-content 的 currentArtImageId 内置配置；
    内置图与封面均为空时返回空串，模板渲染占位卡（点击仍可打开照片墙上传） */
 const artUrl = computed(() => {
-  if (artStore.coverUrl) return artStore.coverUrl
+  if (artStore.coverUrl) {
+    const covered = artStore.images.find(i => i.url === artStore.coverUrl)
+    return covered?.thumb || artStore.coverUrl
+  }
   const images = site.value.artImages ?? []
   const current = images.find(i => i.id === site.value.currentArtImageId)
   return current?.url || images[0]?.url || ''
