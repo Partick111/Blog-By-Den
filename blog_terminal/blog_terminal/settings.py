@@ -27,11 +27,13 @@ if (BASE_DIR / ".env").exists():
     env.read_env(BASE_DIR / ".env")
 
 # ===== Milvus URI 提前读取 =====
-# pymilvus 3.x 在模块导入时会读取环境变量 MILVUS_URI 并按 http(s):// 格式解析，
-# Milvus Lite 的本地 .db 文件路径会直接抛 ConnectionConfigException。
-# 这里在 read_env 之后先取值为 settings 变量，再从 os.environ 移除，两不耽误。
+# pymilvus 3.x 导入时有两处会读 MILVUS_URI：
+#   1) 其 settings.py 里 load_dotenv() 加载 cwd 的 .env（Lite 文件路径会被写进环境变量）
+#   2) Config.MILVUS_URI = os.getenv(...) 并强制按 http(s):// 格式解析，文件路径会抛异常
+# 因此先取真实值到 settings，再把环境变量设为合法占位符（load_dotenv 不覆盖已存在键；
+# 真实连接始终显式传 uri=settings.MILVUS_URI，占位值不会被使用）。
 MILVUS_URI = env("MILVUS_URI", default="http://127.0.0.1:19530")
-os.environ.pop("MILVUS_URI", None)
+os.environ["MILVUS_URI"] = "http://127.0.0.1:19530"
 
 
 # Quick-start development settings - unsuitable for production
