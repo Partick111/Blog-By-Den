@@ -225,7 +225,7 @@ class ArticleDetailView(APIView):
 
     GET：游客可读（返回 config + content + format，渲染统一在前端）；
     PUT：博主编辑（全量提交 title / category / content，date 缺省保留原值）；
-    DELETE：博主删除（物理删除；历史统计记录保留，slug 复用后计数会延续）。
+    DELETE：博主删除（物理删除，并级联清理该 slug 的统计与点赞记录）。
     """
 
     def get_permissions(self):
@@ -286,6 +286,10 @@ class ArticleDetailView(APIView):
                 {"detail": "文章不存在或已被删除"}, status=status.HTTP_404_NOT_FOUND
             )
         article.delete()
+        # 统计与点赞按 slug 字符串关联（无外键），文章删除后一并清掉，
+        # 避免孤儿数据被将来 slug 相同的文章继承
+        ArticleStats.objects.filter(slug=slug).delete()
+        ArticleLike.objects.filter(slug=slug).delete()
         return Response({"ok": True, "slug": slug})
 
 
