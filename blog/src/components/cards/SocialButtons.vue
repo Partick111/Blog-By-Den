@@ -54,6 +54,8 @@ function socialForeground(): string {
         v-for="btn in sortedButtons"
         :key="btn.id"
         :href="socialHref(btn) ?? '#'"
+        target="_blank"
+        rel="noopener noreferrer"
         class="font-averia flex items-center gap-2 rounded-xl text-xl font-medium transition-transform hover:scale-105"
         :class="btn.label ? 'px-3 py-2.5' : 'p-1.5'"
         :style="{ backgroundColor: socialColor(), color: socialForeground() }"

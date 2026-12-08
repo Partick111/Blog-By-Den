@@ -20,7 +20,13 @@
   "backgroundImages": [{ "id": "", "url": "" }],
   "currentBackgroundImageId": "",
   "socialButtons": [
-    { "id": "bilibili", "type": "bilibili", "value": "#", "label": "bilibili", "order": 1 }
+    {
+      "id": "bilibili",
+      "type": "bilibili",
+      "value": "https://space.bilibili.com/273289508",
+      "label": "bilibili",
+      "order": 1
+    }
   ],
   "clockShowSeconds": false,
   "summaryInContent": false,
