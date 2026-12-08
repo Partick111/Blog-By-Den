@@ -2,10 +2,9 @@
 
 说明：
 - 文章正文存于 Article 表，发布 / 编辑 / 删除均需博主（is_superuser）权限；
-  内置演示文章由 `python manage.py import_mock_articles` 从前端 mock 导入；
 - 点赞以「用户 + slug」唯一约束保证「一个用户只能赞一次」，重复请求幂等返回；
 - 浏览量存于 ArticleStats.views，进入详情页（GET 之外的 POST view）时 +1。
-- ArticleStats / ArticleLike 仍按 slug 字符串关联：未入库的旧数据也能保留统计。
+- ArticleStats / ArticleLike 按 slug 字符串关联，文章删除时一并清理。
 """
 
 import uuid
@@ -20,7 +19,7 @@ class Article(models.Model):
     - slug 全局唯一，作为 URL 与统计 / 知识库向量的关联键；
     - format 区分富文本 HTML（TinyMCE）与 Markdown 源码，渲染统一在前端完成；
     - categories 保留数组结构（首元素为列表页分块归属）；
-    - 删除为物理删除，历史统计记录（ArticleStats / ArticleLike）保留不动。
+    - 删除为物理删除，该 slug 的统计与点赞记录一并清理。
     """
 
     FORMAT_HTML = "html"

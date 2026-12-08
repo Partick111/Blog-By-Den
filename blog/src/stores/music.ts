@@ -1,12 +1,9 @@
 /**
  * 全局音乐播放器（Pinia store）。
  *
- * 歌单来源（API 优先，静态回退）：
- * - 默认走后端 GET /api/music/（文件存 MEDIA_ROOT/music/，博主可在面板上传）
- * - 后端不可达时回退 /music/index.json（dev 由 vite music-dir 插件实时扫描；
- *   构建产物为 dist/music/index.json），歌名/艺术家自动解析（ID3 标签 > 文件名）
- * - 上传同样 API 优先：POST /api/music/upload/（仅博主）；后端不可达时回退
- *   dev 插件的 /__music/upload（仅开发期存在，生产必须靠后端）
+ * 歌单与上传均只走后端：
+ * - 歌单：GET /api/music/（文件存 MEDIA_ROOT/music/，歌名/艺术家由后端解析 ID3）
+ * - 上传：POST /api/music/upload/（仅博主，权限由后端校验）
  * - 模块级 audio 单例：跨路由切换保持播放，全站唯一音源
  * - 播放模式：'one' 单曲循环 / 'all' 列表循环
  * - 使用方：左下角入口按钮 MusicButton、歌单弹窗 MusicPanel、首页卡片 MusicCard
@@ -18,11 +15,11 @@ import { readStoredToken } from '@/utils/auth-storage'
 
 export type PlayMode = 'one' | 'all'
 
-/** 单曲信息（由后端 GET /api/music/ 或静态 /music/index.json 返回） */
+/** 单曲信息（由后端 GET /api/music/ 返回） */
 export interface MusicTrack {
   /** 文件名（音乐库目录下，唯一标识） */
   file: string
-  /** 访问路径（服务端为 /media/music/文件名，静态回退为 /music/文件名） */
+  /** 访问路径（/media/music/文件名，生产由 Nginx alias 提供） */
   url: string
   title: string
   artist: string
@@ -72,26 +69,12 @@ export const useMusicStore = defineStore('music', () => {
       : []
   }
 
-  /** 静态歌单（dev 由 vite music-dir 插件实时扫描；构建产物为 dist/music/index.json） */
-  async function fetchStaticTracks(): Promise<MusicTrack[]> {
-    const res = await fetch('/music/index.json', { cache: 'no-store' })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const data: unknown = await res.json()
-    return Array.isArray(data)
-      ? data.map(sanitizeTrack).filter((t): t is MusicTrack => t !== null)
-      : []
-  }
-
-  /** 拉取歌单：后端优先（有响应即采用，空列表也有效），不可达时回退静态歌单 */
+  /** 拉取歌单（后端不可达时记录错误，歌单置空） */
   async function loadTracks() {
     loading.value = true
     loadError.value = ''
     try {
-      try {
-        tracks.value = await fetchApiTracks()
-      } catch {
-        tracks.value = await fetchStaticTracks()
-      }
+      tracks.value = await fetchApiTracks()
       if (currentIndex.value >= tracks.value.length) currentIndex.value = 0
     } catch (e) {
       loadError.value = e instanceof Error ? e.message : '歌单加载失败'
@@ -105,10 +88,10 @@ export const useMusicStore = defineStore('music', () => {
   type UploadOutcome = { ok: true } | { ok: false; error: string }
 
   /**
-   * 后端上传（multipart + JWT）。返回 null 表示后端不可达（应回退 dev 插件）；
-   * 后端有响应但拒绝（401 / 403 / 413 等）时直接返回错误，不回退（避免绕过权限）。
+   * 后端上传（multipart + JWT）：成功返回 ok；网络不可达 / 401 / 403 / 413 等
+   * 均返回可直接展示的原因。不存在本地旁路，权限始终由后端校验。
    */
-  async function uploadViaApi(file: File): Promise<UploadOutcome | null> {
+  async function uploadViaApi(file: File): Promise<UploadOutcome> {
     const form = new FormData()
     form.append('file', file, file.name)
     const token = readStoredToken()
@@ -120,7 +103,7 @@ export const useMusicStore = defineStore('music', () => {
         body: form
       })
     } catch {
-      return null // 网络不可达
+      return { ok: false, error: '后端不可达，请确认服务已启动' }
     }
     const data = (await res.json().catch(() => null)) as {
       ok?: boolean
@@ -128,39 +111,15 @@ export const useMusicStore = defineStore('music', () => {
       error?: string
     } | null
     if (res.ok && data?.ok) return { ok: true }
-    // 5xx 且无 JSON 体：多为 Vite 代理连不上后端，交给 dev 插件兜底
-    if (res.status >= 500 && data === null) return null
     return { ok: false, error: data?.detail ?? data?.error ?? `HTTP ${res.status}` }
   }
 
-  /** dev 插件上传（vite music-dir 中间件，仅开发期存在；生产必须靠后端） */
-  async function uploadViaDevPlugin(file: File): Promise<UploadOutcome> {
-    try {
-      const res = await fetch('/__music/upload', {
-        method: 'POST',
-        headers: { 'x-file-name': encodeURIComponent(file.name) },
-        body: file
-      })
-      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null
-      if (res.ok && data?.ok) return { ok: true }
-      return { ok: false, error: data?.error ?? `HTTP ${res.status}` }
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : '上传失败' }
-    }
-  }
-
-  async function uploadOne(file: File): Promise<UploadOutcome> {
-    const viaApi = await uploadViaApi(file)
-    if (viaApi) return viaApi
-    return uploadViaDevPlugin(file)
-  }
-
-  /** 上传音频：优先服务端（仅博主，落 MEDIA_ROOT）；后端不可达时回退 dev 插件，成功后刷新歌单 */
+  /** 上传音频：仅服务端（仅博主，落 MEDIA_ROOT），成功后刷新歌单 */
   async function uploadSongs(files: File[]): Promise<{ uploaded: number; failed: string[] }> {
     const failed: string[] = []
     let uploaded = 0
     for (const file of files) {
-      const result = await uploadOne(file)
+      const result = await uploadViaApi(file)
       if (result.ok) uploaded++
       else failed.push(`${file.name}：${result.error}`)
     }

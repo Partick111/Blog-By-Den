@@ -4,20 +4,19 @@ import { useRoute, useRouter } from 'vue-router'
 import Editor from '@tinymce/tinymce-vue'
 import { ArrowLeft, Save } from 'lucide-vue-next'
 import { ragIndexArticle } from '@/api/ai'
-import { getBlogDetail, updateArticle } from '@/api/blog'
+import { getBlogDetail, getCategories, updateArticle } from '@/api/blog'
 import { apiErrorMessage } from '@/api/client'
 import { htmlToPlainText } from '@/utils/article-text'
 import { useAuthStore } from '@/stores/auth'
 import { makeTinyMceInit } from '@/utils/tinymce'
 import { markdownToBasicHtml } from '@/utils/markdown'
-import categoriesJson from '@/mocks/categories.json'
 import type { Category } from '@/types/blog'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
-const categories = categoriesJson as Category[]
+const categories = ref<Category[]>([])
 const slug = computed(() => String(route.params.slug || ''))
 
 const loading = ref(true)
@@ -39,6 +38,7 @@ const init = makeTinyMceInit(480, '编辑文章正文…')
 onMounted(async () => {
   // 游客由路由守卫拦截（requiresAuth）；此处无论是否博主都先载入数据，
   // 模板再根据 isSuperuser 决定渲染表单或无权限提示（避免 /me 校验未完成时短暂误判）
+  void loadCategories()
   try {
     const detail = await getBlogDetail(slug.value)
     title.value = detail.config?.title || slug.value
@@ -55,6 +55,15 @@ onMounted(async () => {
     loading.value = false
   }
 })
+
+/** 加载分类（失败时下拉留空，保存时会提示选择分类） */
+async function loadCategories() {
+  try {
+    categories.value = await getCategories()
+  } catch {
+    /* 分类接口不可用：不影响页面其他功能 */
+  }
+}
 
 /** 正文纯文本（用于非空校验） */
 const plainText = computed(() => htmlToPlainText(content.value))

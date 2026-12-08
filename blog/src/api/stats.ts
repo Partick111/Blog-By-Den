@@ -1,6 +1,5 @@
 /**
- * 文章统计接口（浏览量 / 点赞）——始终走 Django 后端（blog_terminal/），
- * 与内容数据源开关（VITE_CONTENT_SOURCE）无关：内容可本地 mock，互动数据以服务端为准。
+ * 文章统计接口（浏览量 / 点赞）——走 Django 后端（blog_terminal/），与内容源同源。
  *
  * 接口约定（见 blog_terminal/blog/views.py）：
  * - GET  /articles/<slug>/stats/  单篇统计（游客可访问；登录时附带 liked）

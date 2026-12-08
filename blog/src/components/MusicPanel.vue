@@ -2,8 +2,8 @@
 /**
  * MusicPanel.vue —— 音乐歌单弹窗
  *
- * 由左下角 MusicButton 打开；歌单优先读后端 GET /api/music/（服务端音乐库）
- *（后端不可达时回退静态 public/music/：dev 由 vite music-dir 插件扫描），歌名/作者自动解析 ID3 标签与文件名。
+ * 由左下角 MusicButton 打开；歌单读取后端 GET /api/music/（服务端音乐库），
+ * 歌名/作者由后端解析 ID3 标签与文件名。
  * 博主（超级管理员）可用右上角 + 上传本地音频（存服务端音乐库），上传后自动刷新歌单；
  * 交互：点击歌单行切歌播放；底部控制 上一曲 / 播放暂停 / 下一曲 与
  * 播放模式切换（单曲循环 Repeat1 ↔ 列表循环 Repeat）；Esc / 点击遮罩关闭，关闭不停止播放。
@@ -168,7 +168,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               <template v-else-if="music.loadError">歌单读取失败：{{ music.loadError }}</template>
               <template v-else>
                 暂无歌曲<br />
-                把音频文件放进 public/music/ 目录即可自动识别
+                博主可通过右上角 + 上传
               </template>
             </li>
             <li v-for="(track, i) in music.tracks" :key="track.file">

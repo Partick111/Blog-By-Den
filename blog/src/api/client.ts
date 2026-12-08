@@ -6,11 +6,7 @@ import { clearStoredAuthUser, readStoredToken } from '@/utils/auth-storage'
 /**
  * axios 请求封装
  *
- * 当前内容来源通过 VITE_CONTENT_SOURCE 控制：
- * - local（默认）：本地 mock 数据
- * - api：请求后端 REST API（Django，见 blog_terminal/）
- *
- * 业务层不感知来源，统一走 @/api 模块。
+ * 所有数据请求统一走后端 REST API（Django，见 blog_terminal/），业务层不感知传输细节。
  * 认证：请求自动携带 Authorization: Bearer <token>；401 时清除本地登录态并派发过期事件。
  */
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'

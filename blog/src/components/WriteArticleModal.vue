@@ -2,8 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Editor from '@tinymce/tinymce-vue'
 import { ragIndexArticle } from '@/api/ai'
-import { createArticle } from '@/api/blog'
-import categoriesJson from '@/mocks/categories.json'
+import { createArticle, getCategories } from '@/api/blog'
 import { htmlToPlainText } from '@/utils/article-text'
 import { useAuthStore } from '@/stores/auth'
 import { makeTinyMceInit } from '@/utils/tinymce'
@@ -19,7 +18,8 @@ const visible = defineModel<boolean>({ default: false })
 const emit = defineEmits<{ published: [article: PublishedArticle] }>()
 
 const auth = useAuthStore()
-const categories = categoriesJson as Category[]
+/** 分类下拉：来自后端（与文章列表同源） */
+const categories = ref<Category[]>([])
 
 const title = ref('')
 const category = ref('')
@@ -47,7 +47,20 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && visible.value) close()
 }
 
-onMounted(() => window.addEventListener('keydown', onKeydown))
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  void loadCategories()
+})
+
+/** 加载分类（失败时下拉留空，提交时会提示选择分类） */
+async function loadCategories() {
+  try {
+    categories.value = await getCategories()
+  } catch {
+    /* 分类接口不可用：不影响弹窗其他功能 */
+  }
+}
+
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 function publish() {

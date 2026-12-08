@@ -2,6 +2,9 @@
 node_modules/
 dist/
 *.tsbuildinfo
+# vue-tsc -b 生成的 vite 配置产物（存在时 Vite 优先加载 .js，会遮蔽 .ts 修改）
+vite.config.js
+vite.config.d.ts
 npm-debug.log*
 yarn-error.log*
 pnpm-debug.log*
