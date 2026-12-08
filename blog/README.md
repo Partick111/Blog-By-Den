@@ -9,9 +9,9 @@ AIGC:
     ReservedCode2: +YtDoJHSvwoQIGgPWytu1ha+z86h++cLxrR9EHMxbc7q2LUAEu4FJkColg/RpBXbIPqRm8X0n/9idXawZSS0eQfkK8BiipjeN17xu+Cz2/2VEascgG+ZZXmf9FSsvaueYZkxBpGFW5Jdzax9Dnyo8mHH23n7p+DGlRsbVKEAhQoCnGcp/XOpFLLG1eQ=
 ---
 
-# 2025-blog-vue3
+# 个人博客前端（blog/）
 
-个人博客前端项目（Vue 3 + Vite + TypeScript 单页应用）。项目由 Next.js 蓝本重写而来，页面组件、卡片布局与站点主题配置均对齐蓝本效果；文章内容源为仓库内置的本地 mock 数据（后端文章接口已预留），登录/注册等认证已接通 Django 后端（见第 5 节与 `blog_terminal/`）。
+个人博客前端项目（Vue 3 + Vite + TypeScript 单页应用）。项目由 Next.js 蓝本重写而来，页面组件、卡片布局与站点主题配置均对齐蓝本效果；文章、歌单、统计、认证与 AI 助手均接通 Django 后端（见第 5 节与 `blog_terminal/`）。
 
 本文档面向接手本项目的开发同学，覆盖启动方式、目录职责、内容来源与后端接入点。
 
@@ -62,12 +62,12 @@ AIGC:
 ```bash
 npm install       # 安装依赖
 
-npm run dev       # 启动开发服务器：http://localhost:2025
+npm run dev       # 启动开发服务器：http://localhost:2026
 npm run build     # 类型检查 + 生产构建：vue-tsc -b && vite build，产物输出到 dist/
 npm run preview   # 本地预览 dist/ 构建产物
 ```
 
-开发服务器固定端口 `2025`，并开启了 `host: true`（同网段设备可通过本机 IP 访问），不自动打开浏览器，配置见 `vite.config.ts`；开发期 `/api` 请求会代理到后端 `http://127.0.0.1:8080`（`server.proxy`），`/ws` 的 WebSocket（AI 流式问答）同样经代理转发（`ws: true`）。
+开发服务器固定端口 `2026`，并开启了 `host: true`（同网段设备可通过本机 IP 访问），不自动打开浏览器，配置见 `vite.config.ts`；开发期 `/api` 与 `/media`（音乐等媒体文件）请求代理到后端 `http://127.0.0.1:8080`（`server.proxy`），`/ws` 的 WebSocket（AI 流式问答）同样经代理转发（`ws: true`）。
 
 ### 启动后端（登录/注册认证所需）
 
@@ -81,11 +81,11 @@ python manage.py migrate          # 首次运行：在 MySQL 中建表
 python manage.py runserver 127.0.0.1:8080
 ```
 
-后端已切换为 ASGI（Django Channels + daphne）：`runserver` 实际由 daphne 接管，同一端口同时提供 REST 与 WebSocket（AI 助手流式问答，见 5.8 节）。
+后端已切换为 ASGI（Django Channels + daphne）：`runserver` 实际由 daphne 接管，同一端口同时提供 REST 与 WebSocket（AI 助手流式问答，见 5.6 节）。
 
 数据库连接参数默认值为 `root:root@127.0.0.1:3306/blog_vue_django`；可通过环境变量或 `blog_terminal/.env`（存在时自动加载）覆盖：`MYSQL_DATABASE` / `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_HOST` / `MYSQL_PORT`（配置见 `blog_terminal/blog_terminal/settings.py`）。`blog_terminal/.env` 是后端凭证的唯一入口（模板见同级 `.env.example`，已被 `.gitignore` 忽略），AI 嵌入模型、Milvus 连接与检索参数也一并在其中维护。
 
-前端开发服务器会把 `/api` 前缀的请求转发到该后端；文章数据仍走本地 mock，不依赖后端也能浏览全站。
+前端开发服务器会把 `/api`、`/media` 请求转发到该后端、`/ws` 转发 WebSocket；文章、歌单、统计、认证与 AI 均依赖后端，浏览全站前需先启动后端与 MySQL。
 
 ### 启动 Milvus（AI 助手 RAG 知识库所需）
 
@@ -97,18 +97,18 @@ docker compose -f <milvus-standalone-docker-compose.yml 所在目录>/milvus-sta
 
 默认连接 `http://127.0.0.1:19530`（可用环境变量 `MILVUS_URI` 覆盖，见 `blog_terminal/blog_terminal/settings.py`）。未启动 Milvus 时浏览文章与登录不受影响，仅 AI 助手与知识库管理不可用。
 
-前端项目当前没有 `.env` 文件，也无须配置任何环境变量即可直接启动（原因见第 5 节）；后端首次运行先执行 `copy .env.example .env` 并填写 `AI_EMBED_API_KEY`，缺失时仅 AI 问答与知识库管理不可用，浏览文章、登录等其余功能不受影响（数据库参数不填时使用上述默认值）。
+前端项目当前没有 `.env` 文件，也无须配置任何环境变量即可直接启动（默认 API 前缀为 `/api`，经 Vite 代理到 8080，见 5.1 节）；后端首次运行先执行 `copy .env.example .env` 并填写 `AI_EMBED_API_KEY`，缺失时仅 AI 问答与知识库管理不可用，浏览文章、登录等其余功能不受影响（数据库参数不填时使用上述默认值）。
 
 ---
 
 ## 4. 目录结构
 
 ```
-2025-blog-vue3/
+blog/
 ├── index.html                    # 入口 HTML：字体预连接、favicon 三行 link
 ├── package.json                  # 依赖与脚本
 ├── postcss.config.mjs            # Tailwind v4 的 PostCSS 接入
-├── vite.config.ts                # 别名 @ -> src、开发端口 2025、/api 代理到 Django 后端
+├── vite.config.ts                # 别名 @ -> src、开发端口 2026、/api、/media、/ws 代理到 Django 后端
 ├── tsconfig.json                 # 应用侧 TS 配置（含 vite.config.ts，引用 tsconfig.node.json）
 ├── tsconfig.node.json            # Node 侧 TS 配置（composite: true）
 ├── public/
@@ -116,20 +116,18 @@ docker compose -f <milvus-standalone-docker-compose.yml 所在目录>/milvus-sta
 │   ├── favicon-32x32.png         # 32×32 图标（同上来源）
 │   ├── apple-touch-icon.png      # 180×180 图标（同上来源）
 │   ├── images/                   # avatar.jpg、cute.gif（AI 入口动图）、art/ 三张美术图
-│   ├── music/                    # 音乐播放器音频文件夹（自动扫描生成歌单，见目录内 README.txt）
 │   └── tinymce/                  # TinyMCE 7 自托管资源（207 个文件）
 ├── src/
 │   ├── main.ts                   # 应用入口：Pinia、Router、主题变量与日夜主题初始化
 │   ├── App.vue                   # 根组件：AppLayout + 路由过渡动画
 │   ├── consts.ts                 # 全局常量（卡片间距、动画延迟、localStorage 前缀）
-│   ├── api/                      # 数据访问层（内容源切换、统一接口、文章统计 stats.ts、AI 助手 ai.ts）
+│   ├── api/                      # 数据访问层（文章 CRUD blog.ts、统计 stats.ts、AI 助手 ai.ts、axios 封装 client.ts）
 │   ├── components/               # 通用组件（AI 入口、音乐歌单、弹窗等）+ cards/ 首页卡片 + icons/
 │   ├── composables/              # useCenter / useSize 响应式视口封装、useAiChat（AI 流式对话 + 会话管理）
 │   ├── config/                   # site-content.json 站点配置、card-styles.json 卡片布局、ai-models.ts 模型预设、mock-share / mock-projects / mock-life 数据
 │   ├── layout/AppLayout.vue      # 全站布局：背景、导航卡、日夜切换、音乐入口、回到顶部
-│   ├── mocks/                    # 本地 mock 内容（文章索引、分类、关于页、posts/*.md 正文）
 │   ├── router/index.ts           # 路由表与标题设置
-│   ├── stores/                   # Pinia stores（config / theme / size / center / auth / local-articles / read-articles / music / share-links / life-records / projects）
+│   ├── stores/                   # Pinia stores（config / theme / size / center / auth / read-articles / music / share-links / life-records / projects）
 │   ├── styles/                   # globals.css 全局样式、article.css 正文排版、theme.css 主题
 │   ├── types/blog.ts             # 全站 TS 类型定义
 │   ├── utils/                    # markdown 渲染、主题注入、认证存储/事件、Tinymce 配置、cn、噪点背景
@@ -141,106 +139,68 @@ docker compose -f <milvus-standalone-docker-compose.yml 所在目录>/milvus-sta
 
 | 路径 | 说明 |
 | --- | --- |
-| `src/api/blog.ts` | 内容源切换与对外统一接口：`getBlogIndex` / `getBlogDetail` / `getCategories` / `getAbout`，页面组件不感知数据来源差异 |
-| `src/api/stats.ts` | 文章统计接口（始终走 Django 后端，与内容源开关无关）：单篇统计 / 浏览量 +1 / 点赞（一人一赞）/ 列表批量统计 |
+| `src/api/blog.ts` | 文章数据接口（服务端 Article 表为唯一数据源）：列表 / 详情 / 发布 / 编辑 / 删除、分类与关于页；接口失败如实抛错，不做本地降级 |
+| `src/api/stats.ts` | 文章统计接口（Django 后端）：单篇统计 / 浏览量 +1 / 点赞（一人一赞）/ 列表批量统计 |
 | `src/api/client.ts` | axios 实例封装：`baseURL` 与超时、JWT 注入（请求拦截器）、401 自动登出与弹窗引导（响应拦截器） |
 | `src/config/site-content.json` | 站点文案、主题色、背景色、美术图、社交按钮、备案信息等 |
 | `src/config/card-styles.json` | 首页卡片宽高、偏移与入场顺序 |
-| `src/mocks/posts/*.md` | 15 篇示例正文，经 `import.meta.glob` 以原始文本打包 |
 | `src/utils/markdown.ts` | Markdown 渲染链路：marked 解析 + shiki 代码高亮（含复制按钮）+ KaTeX 公式 + DOMPurify 清洗 + 标题锚点/TOC 收集；另提供 `enhanceHtmlContent` 增强富文本 HTML（编辑保存的文章同样高亮 / 公式 / 锚点） |
 | `src/utils/tinymce.ts` | TinyMCE 自托管初始化配置（`makeTinyMceInit`），写文章弹窗、文章编辑页与关于页编辑共用 |
-| `src/stores/` | 主题、视口、内容配置、登录态、本地文章、已读记录等状态 |
+| `src/stores/` | 主题、视口、站点配置、登录态、已读记录等状态 |
 | `src/stores/auth.ts` | 登录态（Pinia + localStorage）：真实后端认证、启动时 token 预检与 `/auth/me` 校验（同步 `is_superuser` 博主身份）、401 同步登出 |
-| `src/stores/local-articles.ts` | 本地文章记录：写文章发布、数据源文章编辑覆盖、删除/隐藏，均 Pinia + localStorage 持久化 |
-| `src/stores/music.ts` | 全局音乐播放器：歌单动态读取 `public/music/`（ID3 / 文件名自动解析）、博主上传歌曲、audio 单例、单曲循环 / 列表循环、进度与错误提示（左下角入口 / 歌单弹窗 / 首页音乐卡共享） |
+| `src/stores/music.ts` | 全局音乐播放器：歌单来自后端 `GET /api/music/`（音频存 `MEDIA_ROOT/music/`，后端解析 ID3）、博主上传（`POST /api/music/upload/`，后端鉴权）、audio 单例、单曲循环 / 列表循环、进度与错误提示（左下角入口 / 歌单弹窗 / 首页音乐卡共享） |
 | `src/stores/share-links.ts` | 推荐分享链接：默认数据 + 博主添加/删除（localStorage 持久化），首页随机推荐卡与分享页共用 |
 | `src/stores/life-records.ts` | 生活记录：默认数据 + 博主新增/编辑（覆盖）/删除（隐藏），localStorage 持久化，时间线页与编辑弹窗共用 |
 | `src/stores/projects.ts` | 我的项目：默认数据 + 博主新增/编辑（覆盖）/删除（隐藏），localStorage 持久化，项目页与编辑弹窗共用 |
 | `src/config/mock-projects.ts`、`mock-life.ts` | 我的项目 / 生活记录页面默认数据（博主增删改经 projects / life-records store 本地持久化） |
-| `public/music/` | 音乐播放器音频目录：放入音频文件自动出现在歌单（歌名 / 作者解析 ID3 标签或「作者 - 歌名」文件名），博主可在歌单弹窗点 + 上传 |
 | `src/styles/globals.css` | Tailwind 引入、CSS 变量、`.card` 等公共类、`html.night` 夜间样式 |
 
 ---
 
-## 5. 数据源与后端接入说明
+## 5. 后端接入说明
 
-### 5.1 内容来源开关
+### 5.1 文章数据接口（服务端为唯一数据源）
 
-`src/api/blog.ts` 顶部定义：
+`src/api/blog.ts` 全部走 Django 后端，不再有本地数据源开关；axios 实例（`src/api/client.ts`）的 `API_BASE` 取 `VITE_API_BASE_URL`，默认 `/api`，超时 15 秒：
 
-```ts
-const SOURCE: 'local' | 'api' =
-  (import.meta.env.VITE_CONTENT_SOURCE as 'local' | 'api') ?? 'local'
-```
-
-- 取值 `api`：走后端 REST 接口（为 Django/Djongo 预留）。
-- 取值 `local`：走仓库内置 mock 数据。
-- **当前目录下不存在 `.env` 文件**，`VITE_CONTENT_SOURCE` 未定义，因此 `?? 'local'` 生效，项目恒走本地 mock，无需任何配置即可运行。
-
-如需切到后端，新建 `.env` 并写入：
-
-```
-VITE_CONTENT_SOURCE=api
-VITE_API_BASE_URL=/api
-```
-
-### 5.2 local 模式的数据来源
-
-| 数据 | 文件 |
-| --- | --- |
-| 文章索引（slug / 标题 / 日期 / 摘要 / 封面 / 分类） | `src/mocks/blog-index.json` |
-| 文章正文 | `src/mocks/posts/*.md`（15 篇，与索引 slug 一一对应） |
-| 分类 | `src/mocks/categories.json`（fullstack 全栈 / videoclip 视频剪辑 / ai，各 5 篇） |
-| 关于页 | `src/mocks/about.json` |
-| 站点配置、卡片布局 | `src/config/site-content.json`、`src/config/card-styles.json` |
-
-索引读取后按 `date` 倒序排序；正文按 slug 匹配 md 文件，渲染为 HTML 并生成目录。
-
-### 5.3 api 模式（后端就绪后启用）
-
-`src/api/client.ts` 中 axios 实例的 `baseURL` 取自 `VITE_API_BASE_URL`，默认 `/api`，超时 15 秒。`src/api/blog.ts` 中已实现、但默认不启用的请求如下，后端需按相同路径与响应结构实现：
-
-| 用途 | 请求 | 期望响应 |
+| 用途 | 请求 | 权限 / 说明 |
 | --- | --- | --- |
-| 文章列表 | `GET /blogs/` | 文章索引数组（含 slug、title、date、summary、categories 等） |
-| 文章配置 | `GET /blogs/{slug}/config.json` | 文章元信息对象（title、date、summary、tags、cover 等） |
-| 文章正文 | `GET /blogs/{slug}/index.md` | Markdown 文本（`responseType: 'text'`） |
-| 分类列表 | `GET /categories/` | 分类数组（slug、name、count） |
-| 关于页 | `GET /about/list.json` | 关于页对象（title、list 分组） |
+| 文章列表 | `GET /blogs/?q=关键词` | 游客；关键词由数据库检索（标题 / 摘要 / slug），按日期倒序 |
+| 文章详情 | `GET /blogs/<slug>/` | 游客；返回 `{ slug, config, content, format }`，前端统一渲染（Markdown 走 marked 管线，富文本经 enhanceHtmlContent 增强） |
+| 发布文章 | `POST /blogs/` | 仅博主；slug 由后端按标题生成并自动去重，摘要缺省时由正文生成 |
+| 编辑文章 | `PUT /blogs/<slug>/` | 仅博主；全量提交 title / category / content，slug 不变 |
+| 删除文章 | `DELETE /blogs/<slug>/` | 仅博主；物理删除，并级联清理同 slug 的统计与点赞记录 |
+| 分类列表 | `GET /categories/` | 发布 / 编辑表单下拉 |
+| 关于页 | `GET /about/list.json` | 关于页默认内容（博主编辑覆盖仍存 localStorage，见第 7 节） |
 
-### 5.4 本地文章记录与数据源的合并
+接口失败（网络异常 / 404 / 403）如实抛错，页面展示错误态，不做本地降级——避免掩盖权限或数据问题。
 
-`src/stores/local-articles.ts` 使用 Pinia + localStorage 管理两类本地记录：博主“写文章”发布的文章，以及博主编辑数据源（mock）文章产生的覆盖记录。列表合并规则（`mergeWithLocalArticles`）：
+### 5.2 文章写入链路（发布 / 编辑 / 删除）
 
-- 按 `date` 倒序；日期相同时，后发布的本地文章排在前面（按 `createdAt` 时间戳）。
-- 同 slug 存在本地覆盖记录（数据源文章被编辑过）时，列表以覆盖记录的标题/摘要/分类展示；已删除（隐藏）的文章从列表剔除。
-- 详情页命中本地记录时优先走本地分支（markdown 覆盖记录走完整渲染管线；富文本 HTML 经 `enhanceHtmlContent` 增强：shiki 代码高亮 + 复制按钮、KaTeX 公式、标题锚点，与 markdown 文章渲染效果一致），不去请求数据源。
-- 删除操作：本地记录直接移除；数据源（mock）文章为打包静态文件无法物理删除，写入隐藏记录（键 `yysuni_blog_hidden_articles`），清除浏览器 localStorage 即可恢复演示数据。
+- **发布**：写文章弹窗校验通过后 `POST /blogs/` 入库，成功后刷新列表与首页「最新文章」；前端随即调用 `POST /ai/rag/index/` 把正文纯文本同步进 AI 知识库（失败仅提示，不影响发布结果）。
+- **编辑**：编辑页载入 `GET /blogs/<slug>/` 的原始内容（Markdown 原样、富文本原样进 TinyMCE），保存走 `PUT /blogs/<slug>/`；保存后同样触发知识库索引覆盖。
+- **删除**：详情页博主操作区二次确认后 `DELETE /blogs/<slug>/`；随后前端调用 `POST /ai/rag/delete/` 清理该文章向量（Milvus 不可用时静默跳过）。
+- **权限**：写文章 / 编辑 / 删除入口仅对 `is_superuser` 渲染，最终权限由后端校验（401 / 403 如实提示）。
 
-后端接通后，该 store 中 `addArticle` / `saveArticle` 的持久化逻辑可替换为对应 API 请求。
-
-### 5.5 后端接入预留开关与接口常量清单
-
-以下常量均存在于当前代码中，默认关闭；后端就绪后改开关 + 确认地址即可，无需改动调用方。
+### 5.3 后端接入常量清单
 
 | 文件 | 常量 | 当前值 | 说明 |
 | --- | --- | --- | --- |
-| `src/api/blog.ts` | `SOURCE` | 由 `VITE_CONTENT_SOURCE` 决定，默认 `'local'` | 内容源切换（local / api） |
-| `src/api/client.ts` | `API_BASE` | `VITE_API_BASE_URL`，默认 `'/api'` | axios 实例 baseURL |
-| `src/stores/auth.ts` | `ENABLE_REMOTE_AUTH` | `true` | 登录/注册走真实后端；改为 `false` 可回退本地占位逻辑（无后端请求） |
+| `src/api/client.ts` | `API_BASE` | `VITE_API_BASE_URL`，默认 `'/api'` | axios 实例 baseURL（经 Vite 代理到 8080） |
+| `src/stores/auth.ts` | `ENABLE_REMOTE_AUTH` | `true` | 登录/注册走真实后端；`false` 为已归档的本地占位分支（默认不使用） |
 | `src/stores/auth.ts` | `AUTH_LOGIN_ENDPOINT` 等 | `'/auth/login/'` 等 | 相对 `API_BASE=/api`；登录/注册 `POST { username, password }` → `{ token, refresh, user }`，`/auth/me/` 受保护、`/auth/logout/` 登出 |
 | `src/components/AIChatEntry.vue` | — | — | AI 助手面板：WebSocket 流式问答（左上角图标菜单：新建对话 / 历史记录；历史会话可进入继续聊 / 删除 / 返回）、回答来源展示、标题栏「设置」按钮（仅登录可见，打开 AISettingsModal） |
 | `src/composables/useAiChat.ts` | — | — | AI 流式对话 composable：WS 连接与重连、token 流式渲染（done 以完整回复覆盖）、会话（thread_id）管理、4401 凭证过期引导重新登录 |
 | `src/api/ai.ts` | — | — | AI 助手接口封装：问答（REST 兜底）、模型配置（读 / 存 / 测试）、知识库（索引 / 删除 / 重建 / 状态）、会话历史（列表 / 详情 / 删除），已全部接入真实后端 |
 | `src/config/ai-models.ts` | — | — | 大模型预设清单：厂商 → 接口地址（选择后自动填充）+ 常见模型列表（嵌入模型全站固定，不参与配置） |
 
-认证与 AI 请求统一走 `src/api/client.ts` 的 axios 实例：请求自动携带 `Authorization: Bearer <token>`，响应 401 时清除本地登录态并弹登录窗引导重新登录（事件机制见 `src/utils/auth-events.ts`）。开发期 `/api` 请求与 `/ws` WebSocket 均由 `vite.config.ts` 的 `server.proxy` 转发到 `http://127.0.0.1:8080`。
+认证与 AI 请求统一走 `src/api/client.ts` 的 axios 实例：请求自动携带 `Authorization: Bearer <token>`，响应 401 时清除本地登录态并弹登录窗引导重新登录（事件机制见 `src/utils/auth-events.ts`）。开发期 `/api`、`/media` 请求与 `/ws` WebSocket 均由 `vite.config.ts` 的 `server.proxy` 转发到 `http://127.0.0.1:8080`。
 
-登录/注册/当前用户/登出接口，以及文章统计接口（浏览量 / 点赞）已由 Django 后端实现（`blog_terminal/`，路由见其 `blog/urls.py`，统一错误格式 `{ "detail": "..." }`）；AI 助手（流式 RAG 问答 / 对话记忆 / 历史记录 / 模型配置 / 知识库管理）已完整实现，见 5.8 节。
+登录/注册/当前用户/登出接口，以及文章 CRUD（`/api/blogs/`）与文章统计接口（浏览量 / 点赞）已由 Django 后端实现（`blog_terminal/`，路由见其 `blog/urls.py`，统一错误格式 `{ "detail": "..." }`）；AI 助手（流式 RAG 问答 / 对话记忆 / 历史记录 / 模型配置 / 知识库管理）已完整实现，见 5.6 节。
 
-### 5.6 文章统计接口（浏览量 / 点赞）
+### 5.4 文章统计接口（浏览量 / 点赞）
 
-统计接口始终走 Django 后端（`src/api/stats.ts`），与内容源开关无关：文章内容可以是本地 mock，互动数据以服务端为准（存 MySQL，模型见 `blog_terminal/blog/models.py` 的 `ArticleStats` / `ArticleLike`）。
+统计接口（`src/api/stats.ts`）与文章正文同源：互动数据存后端 MySQL（模型见 `blog_terminal/blog/models.py` 的 `ArticleStats` / `ArticleLike`）。
 
 | 用途 | 请求 | 说明 |
 | --- | --- | --- |
@@ -251,19 +211,18 @@ VITE_API_BASE_URL=/api
 
 前端使用：列表页 `/blog` 每篇文章行显示浏览量 / 点赞数（批量接口，失败时静默降级不展示）；详情页进入时浏览量自动 +1，文章最下方展示浏览量 / 点赞数统计行；点赞按钮（详情页侧栏与关于页）登录后才能点赞，未登录点击会弹登录窗、登录成功后自动完成本次点赞，已点赞再点仅提示「每人只能点赞一次哦」。数据可在 Django Admin（`/admin/`）中查看。
 
-### 5.7 音乐目录自动歌单（vite music-dir 插件）
+### 5.5 音乐歌单与上传（后端）
 
-`vite.config.ts` 内联 music-dir 插件，实现歌单与 `public/music/` 目录的自动同步（无需手动维护歌单配置），前端由 `src/stores/music.ts` 消费：
+歌单与上传均走后端（`src/stores/music.ts` 消费）：
 
-| 时机 | 行为 |
-| --- | --- |
-| dev | `GET /music/index.json` 实时扫描目录返回歌单（文件名 + ID3 元信息解析，不落盘） |
-| dev | `POST /__music/upload` 上传音频（`x-file-name` 头传文件名；扩展名白名单 mp3 / m4a / aac / ogg / oga / wav / flac；重名自动追加序号 `(1)`；上限 100MB） |
-| build | `closeBundle` 生成 `dist/music/index.json`（`public/music/` 会被原样复制进 `dist/`） |
+| 用途 | 请求 | 说明 |
+| --- | --- | --- |
+| 歌单 | `GET /api/music/` | 扫描后端 `MEDIA_ROOT/music/`，返回文件名 + ID3 解析的歌名 / 艺术家；播放地址 `/media/music/<file>` |
+| 上传 | `POST /api/music/upload/` | 仅博主（JWT 由后端校验）；multipart 单文件，扩展名白名单 mp3 / m4a / aac / ogg / oga / wav / flac，上限 100MB（`MUSIC_UPLOAD_MAX_MB`） |
 
-歌名与作者解析优先级：ID3v2（TIT2 / TPE1）> ID3v1 尾标签 > 「作者 - 歌名」文件名 > 「未知艺术家」。上传接口由 Vite dev 中间件实现、无服务端鉴权（本地开发场景；界面入口仅博主可见），生产环境需另行实现上传接口。
+歌名与作者解析优先级：ID3v2（TIT2 / TPE1）> ID3v1 尾标签 > 「作者 - 歌名」文件名 > 「未知艺术家」。开发期 `/media` 由 Vite 代理到 Django（`DEBUG=True` 直接 serve），生产由 Nginx alias 提供（见 `blog_terminal/deploy/nginx.conf.example`）。
 
-### 5.8 AI 助手：RAG 问答系统（LangChain + LangGraph + Milvus + Channels）
+### 5.6 AI 助手：RAG 问答系统（LangChain + LangGraph + Milvus + Channels）
 
 AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式输出 + 对话记忆），入口仍为首页右下角猫咪按钮（需登录）。技术链路的后端实现位于 `blog_terminal/blog/ai_rag.py`（检索）、`ai_graph.py`（问答编排）、`checkpointer.py`（对话记忆持久化）与 `consumers.py`（WebSocket 流式）；**嵌入模型全站固定**（`openai:text-embedding-3-small`，1536 维，服务端 `settings.AI_EMBED_*` 统一维护，用户不可配置），**大模型按用户隔离**（每个登录用户配置自己的 API Key，对话消耗各自额度）：
 
@@ -277,7 +236,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 **流式输出与对话记忆（WebSocket）**
 
-- 实时流式：Django Channels + daphne（ASGI），`ws://host/ws/ai/chat/?token=<JWT>`（浏览器 WebSocket 无法自定义请求头，token 经查询参数传递，握手时验签；凭证无效以 4401 关闭，前端清除登录态并引导重新登录）；服务端按 `start` / `token` / `done` / `error` 帧下发，前端打字机式逐段渲染（打字光标），`done` 帧携带完整回复覆盖增量并附来源。开发期由 Vite `/ws` 代理转发（`ws: true`）；
+- 实时流式：Django Channels + daphne（ASGI），`ws(s)://host/ws/ai/chat/?token=<JWT>`（页面 HTTPS 时自动用 `wss://`；浏览器 WebSocket 无法自定义请求头，token 经查询参数传递，握手时验签；凭证无效以 4401 关闭，前端清除登录态并引导重新登录）；服务端按 `start` / `token` / `done` / `error` 帧下发，前端打字机式逐段渲染（打字光标），`done` 帧携带完整回复覆盖增量并附来源。开发期由 Vite `/ws` 代理转发（`ws: true`）；
 - 对话记忆：自研 Django ORM checkpointer（`blog_terminal/blog/checkpointer.py`，实现 LangGraph `BaseCheckpointSaver` 全部同步 + 异步接口），图状态（消息序列）按 thread_id 持久化到 MySQL（`ChatThread` / `ThreadCheckpoint` / `ThreadWrite` 三表）；同一会话多轮提问自动携带历史上下文，跨刷新 / 换设备有效；删除会话时记忆数据一并清除；
 - 会话管理：面板左上角动态图标点击弹出菜单——「新建对话」（清空上下文重新开始）、「历史记录」（切换为历史会话列表视图）；历史列表支持点击进入继续聊、行内删除（二次确认）、加载失败重试，顶部返回按钮回到对话视图。
 
@@ -359,7 +318,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 **文章模块**
 
-- 列表页：关键词搜索（匹配标题 / 摘要 / slug，点击按钮或回车触发），按分类分为全栈、视频剪辑、AI 三块展示，各块篇数实时统计，内容区固定高度内部滚动；已读文章有标记（`stores/read-articles.ts` 持久化已读 slug 列表）；每篇文章行显示浏览量 / 点赞数（后端统计接口，见 5.6 节）。
+- 列表页：关键词搜索（后端数据库检索标题 / 摘要 / slug，点击按钮或回车触发），按分类分为全栈、视频剪辑、AI 三块展示，各块篇数实时统计，内容区固定高度内部滚动；已读文章有标记（`stores/read-articles.ts` 持久化已读 slug 列表）；每篇文章行显示浏览量 / 点赞数（后端统计接口，见 5.4 节）。
 - 详情页：Markdown 渲染（代码高亮 + 代码块复制按钮、KaTeX 公式、标题锚点）、目录 TOC 侧栏（移动端底部目录入口）、封面与摘要展示、点赞按钮（计数来自后端，登录后一人一赞；未登录点击弹登录窗，登录成功后自动完成本次点赞）；进入页面浏览量自动 +1，文章卡片最下方展示浏览量 / 点赞数统计行；博主操作区（仅 `is_superuser` 可见）：“编辑本页内容”（进入编辑页）与“删除文章”（二次确认后删除并回列表，同时静默清理 AI 知识库中该文章的向量），游客与普通读者不渲染该区域。
 - 关于页：分组卡片展示（数据源）或富文本卡片展示（博主编辑后）；博主本地编辑模式使用 TinyMCE 富文本（标题 + 正文，保存到 localStorage 并即时生效，旧版简本文数据自动迁移）；「编辑本页内容」入口位于页面内容下方、仅博主（`is_superuser`）可见，与正文以分隔线区隔。
 
@@ -368,14 +327,14 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 - 我的项目页 `/projects`：项目卡片列表（名称 / 描述 / 技术栈标签 / 可选访问链接）；博主可添加项目（弹窗：名称 / 链接（自动补 https://）/ 标签（逗号分隔）/ 描述）、编辑与删除（内联二次确认），增改存 localStorage（`stores/projects.ts`），新增项目展示在列表最前。
 - 生活记录页 `/life`：时间线布局（左侧日期 + 节点圆点 + 右侧卡片，支持心情 emoji 与配图；移动端日期移至卡片内）；博主可添加动态、编辑每条记录与删除（内联二次确认），增改存 localStorage（`stores/life-records.ts`）。
 - 推荐分享页 `/share`：分享链接列表（标题与「访问」按钮均可点击跳转新窗口）；博主可添加链接（弹窗表单，自动补全 https://）与删除链接（内联二次确认），添加内容存 localStorage，删除默认链接记入隐藏列表；首页随机推荐卡从同一数据源取数。
-- 音乐播放器：左下角入口按钮打开歌单弹窗，点击歌单行切歌；支持上一曲 / 下一曲 / 播放暂停与单曲循环（Repeat1）/ 列表循环（Repeat）切换，可点击进度条跳转；播放状态由 `stores/music.ts` 全局管理，切换页面不中断；歌单动态读取 `public/music/` 目录（dev 由 vite music-dir 插件实时扫描，构建产物为 `dist/music/index.json`），歌名 / 作者优先解析 ID3 标签、无标签时按「作者 - 歌名」文件名解析；博主可在歌单弹窗点右上角 + 上传本地音频，文件写入 `public/music/` 后歌单自动刷新，形成上传 → 歌单闭环；文件缺失时弹窗内提示。
+- 音乐播放器：左下角入口按钮打开歌单弹窗，点击歌单行切歌；支持上一曲 / 下一曲 / 播放暂停与单曲循环（Repeat1）/ 列表循环（Repeat）切换，可点击进度条跳转；播放状态由 `stores/music.ts` 全局管理，切换页面不中断；歌单来自后端 `GET /api/music/`（扫描 `MEDIA_ROOT/music/`，歌名 / 作者优先解析 ID3、无标签时按「作者 - 歌名」文件名解析），博主可在歌单弹窗点右上角 + 上传本地音频（`POST /api/music/upload/`，后端校验权限），上传成功后歌单自动刷新；文件缺失时弹窗内提示。
 
 **内容发布**
 
-- “写文章”弹窗：仅博主（`is_superuser`）可见首页写文章入口；TinyMCE 富文本编辑，标题（最多 80 字）、分类下拉（取自 `categories.json`）、正文必填，三项校验均通过后才可发布；支持 Esc 或点击遮罩关闭，提交过程中禁止关闭；提交时再次校验博主身份（防越权）。
-- slug 由标题推导（非中文部分转为连字符，纯中文标题退化为 `post-<时间戳>`），与数据源或已发布文章的 slug 冲突时自动追加序号（`-2`、`-3`…）。
-- 摘要由正文纯文本自动截取（约 60 字），发布日期取发布当天；写入 Pinia + localStorage 后立即出现在列表页与首页“最新文章”中，localStorage 写入失败（容量超限）时回滚内存状态并抛出错误提示。发布成功后自动同步该文章进 AI 知识库（同 slug 覆盖旧向量，同步失败仅提示、不影响发布结果），提示 1.5 秒后弹窗自动关闭。
-- 文章编辑页 `/blog/:slug/edit`：入口仅博主可见（游客由路由守卫拦截并弹登录窗，登录的非博主显示“无权限”提示）；统一 TinyMCE 富文本编辑——数据源（mock）文章载入时由 Markdown 轻量转为 HTML 进编辑器，保存为本地 html 覆盖记录（旧版 markdown 覆盖记录自动转换升级）；富文本保存后详情页经 `enhanceHtmlContent` 增强（shiki 高亮 + 复制按钮、KaTeX 公式、标题锚点），与 Markdown 文章渲染样式一致（历史已保存的富文本记录同样自动生效）；保存后自动同步 AI 知识库（同 slug 覆盖旧向量）并返回详情页。
+- “写文章”弹窗：仅博主（`is_superuser`）可见首页写文章入口；TinyMCE 富文本编辑，标题（最多 80 字）、分类下拉（取自后端 `GET /categories/`）、正文必填，三项校验均通过后才可发布；支持 Esc 或点击遮罩关闭，提交过程中禁止关闭；提交时前端拦截非博主，后端再校权限。
+- slug 由后端根据标题生成（`make_slug`：非中文部分转为连字符，纯中文标题退化为 `post-<时间戳>`），与已有文章冲突时自动追加序号（`-2`、`-3`…）。
+- 摘要缺省时由后端从正文纯文本自动截取，发布日期缺省取当天；`POST /api/blogs/` 成功后立即出现在列表页与首页“最新文章”中。发布成功后前端自动同步该文章进 AI 知识库（同 slug 覆盖旧向量，同步失败仅提示、不影响发布结果），提示 1.5 秒后弹窗自动关闭。
+- 文章编辑页 `/blog/:slug/edit`：入口仅博主可见（游客由路由守卫拦截并弹登录窗，登录的非博主显示“无权限”提示）；从 `GET /blogs/<slug>/` 载入原始内容进 TinyMCE（Markdown 文章原样展示，保存时格式不变）；`PUT /blogs/<slug>/` 保存后详情页统一渲染（富文本经 `enhanceHtmlContent` 增强：shiki 高亮 + 复制按钮、KaTeX 公式、标题锚点，与 Markdown 文章渲染样式一致）；保存后自动同步 AI 知识库（同 slug 覆盖旧向量）并返回详情页。
 
 **主题与视觉**
 
@@ -388,7 +347,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 - 登录/注册弹窗（`AuthModal`）：用户名 3-20 字符、密码至少 6 位，前端与后端双重校验；已接通 Django 真实认证，注册即自动登录并签发 7 天有效期 JWT，**无任何预置测试账号**，注册仅创建普通读者用户；博主身份由后端 `is_superuser`（超级管理员）决定（数据库开通，前端据此控制写文章 / 编辑 / 删除入口）。
 - 登录态持久化在 localStorage（键 `blog-auth-user`），刷新后由 `/api/auth/me` 校验 token；启动时若本地 token 已过期则直接清理不弹窗，服务端返回 401 时自动登出并弹登录窗引导重新登录。
 - 游客可浏览全部站点内容；点赞需登录（未登录点击点赞按钮会弹出登录/注册弹窗，登录成功后自动完成本次点赞；一个用户只能赞一次，重复点击仅提示）；点击 AI 入口会先弹出登录/注册弹窗，登录成功后自动打开 AI 面板。
-- AI 面板为 WebSocket 流式 RAG 问答（LangChain + LangGraph + Milvus 混合检索，未命中联网搜索），回答逐字流式渲染、下方展示来源（博客文章可点击跳转 / 网页新窗口外链）；对话记忆按会话持久化于服务端，左上角图标菜单支持「新建对话」与「历史记录」（历史会话可进入继续聊 / 删除，返回按钮回到对话）；标题栏另提供「设置」（打开模型 / 知识库配置弹窗）与「退出登录」（确认弹窗 `LogoutConfirmModal`，确认后清除登录态并关闭面板）入口，核心链路见 5.8 节。
+- AI 面板为 WebSocket 流式 RAG 问答（LangChain + LangGraph + Milvus 混合检索，未命中联网搜索），回答逐字流式渲染、下方展示来源（博客文章可点击跳转 / 网页新窗口外链）；对话记忆按会话持久化于服务端，左上角图标菜单支持「新建对话」与「历史记录」（历史会话可进入继续聊 / 删除，返回按钮回到对话）；标题栏另提供「设置」（打开模型 / 知识库配置弹窗）与「退出登录」（确认弹窗 `LogoutConfirmModal`，确认后清除登录态并关闭面板）入口，核心链路见 5.6 节。
 - 路由已提供 `requiresAuth` 前置守卫（未登录回首页并弹登录窗），当前用于文章编辑页 `/blog/:slug/edit`；页面内再校验 `is_superuser`，登录的非博主访问时显示无权限提示。
 
 ---
@@ -399,23 +358,23 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 这 4 个文件是 `npm run build` 中 `vue-tsc -b` 的执行副产物，不是手写源码，可以删除。成因是 `tsconfig.node.json` 设置了 `composite: true` 且 `include` 了 `vite.config.ts`，被 `tsconfig.json` 以 `references` 引用，增量构建时会把该配置编译输出到源目录并写入构建信息文件；下次构建会重新生成，属预期行为。
 
-需要注意：一旦根目录同时存在 `vite.config.js` 与 `vite.config.ts`，Vite 加载配置时 `.js` 的优先级高于 `.ts`，若修改了 `vite.config.ts` 却不删除旧的 `vite.config.js`，改动不会生效。建议将这两个编译产物加入 `.gitignore` 或在提交前一并删除。
+需要注意：一旦根目录同时存在 `vite.config.js` 与 `vite.config.ts`，Vite 加载配置时 `.js` 的优先级高于 `.ts`，若修改了 `vite.config.ts` 却不删除旧的 `vite.config.js`，改动不会生效。这些产物已加入 `.gitignore`，但本地残留的 `vite.config.js` 仍会被 Vite 优先读取，改配置前请先删除它。
 
 **Q2：为什么项目里没有 `.env` 文件？**
 
-默认内容源就是本地 mock，无需环境变量。仅当要切到后端接口时才需要新建 `.env` 并设置 `VITE_CONTENT_SOURCE` 与 `VITE_API_BASE_URL`（见第 5.1 节）。
+前端默认 API 前缀为 `/api`，经 Vite 代理到 `127.0.0.1:8080`，无需环境变量；仅当后端不在本机 8080 或需直连其他地址时，才新建 `.env` 设置 `VITE_API_BASE_URL`（见 5.1 节）。
 
-**Q3：开发服务器为什么固定在 2025 端口？改端口要动哪里？**
+**Q3：开发服务器为什么固定在 2026 端口？改端口要动哪里？**
 
 端口写在 `vite.config.ts` 的 `server.port`，修改该值即可；`server.host: true` 使局域网内其他设备可通过本机 IP 访问。
 
 **Q4：文章内容在哪里改？**
 
-演示数据在 `src/mocks/`：列表信息改 `blog-index.json`，正文改 `posts/*.md`（文件名即 slug，需与索引一一对应），分类改 `categories.json`。通过页面“写文章”发布的文章不入库、不落盘，只存在浏览器 localStorage 中；博主对数据源文章的编辑/删除同样以本地记录（覆盖/隐藏）保存，不修改打包的 md 文件。
+文章存于后端 MySQL 的 Article 表：通过页面「写文章 / 编辑 / 删除」维护，也可在 Django Admin 中管理；前端不再打包演示文章。
 
-**Q5：通过“写文章”发布的文章换台电脑就看不到了？**
+**Q5：写文章发布的内容存在哪里？换台电脑还能看到吗？**
 
-对。本地文章保存在浏览器 localStorage（键 `yysuni_blog_local_articles`），不随代码分发，清除浏览器数据或更换浏览器/设备后即丢失。后端接通后可改为写入服务端。博主删除数据源（mock）文章写入隐藏记录（键 `yysuni_blog_hidden_articles`），清除该键或整个 localStorage 可恢复演示数据。
+能看到。文章经 `POST /api/blogs/` 存入后端数据库，所有设备访问同一后端即可看到；删除为物理删除，同 slug 的统计、点赞与知识库向量一并清理。
 
 **Q6：TinyMCE 会请求外部 CDN 或需要配置 API Key 吗？**
 
@@ -430,8 +389,6 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 | 键 | 用途 |
 | --- | --- |
 | `yysuni_night_mode` | 日夜主题偏好（`1` 为夜间） |
-| `yysuni_blog_local_articles` | “写文章”发布的本地文章与数据源文章的编辑覆盖记录 |
-| `yysuni_blog_hidden_articles` | 已删除（隐藏）的演示文章 slug 列表 |
 | `yysuni_blog_read_articles` | 已读文章 slug 列表 |
 | `yysuni_about_edit` | 关于页本地编辑内容（`{ title, html }` 富文本结构，旧简本文结构载入时自动迁移） |
 | `yysuni_share_links` | 推荐分享页博主添加的链接 |
@@ -444,16 +401,15 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 **Q9：`dist/` 和 `node_modules/` 需要一起交接吗？**
 
-不需要。`dist/` 可用 `npm run build` 重新生成，`node_modules/` 可用 `npm install` 重新安装。另外，当前项目目录不是 git 仓库（无 `.git`），如需版本管理请在接手后自行 `git init` 并先补一份 `.gitignore`（至少忽略 `node_modules/`、`dist/`、`tsconfig*.tsbuildinfo`、`vite.config.js`、`vite.config.d.ts`）。
+不需要。`dist/` 可用 `npm run build` 重新生成，`node_modules/` 可用 `npm install` 重新安装。仓库根目录已配置 `.gitignore`（忽略 `node_modules/`、`dist/`、`tsconfig*.tsbuildinfo`、`vite.config.js` / `.d.ts` 等构建产物）。
 
 ---
 
 ## 9. 已知限制
 
-- 文章内容与文章发布/编辑/删除（localStorage 持久化）仍为前端实现；后端已提供认证接口（注册/登录/me/登出）、文章统计接口（浏览量 / 点赞，存 MySQL）与 AI 助手全套接口（RAG 问答 / 模型配置 / 知识库管理，见 5.8 节）。存量文章需由博主在「AI 设置 → 重建知识库」做一次全量收录（嵌入模型已固定，无需配置），此后发布 / 编辑 / 删除自动同步。
-- 博主的编辑/删除能力基于浏览器本地记录（覆盖与隐藏），仅对当前浏览器生效，不修改打包文件、跨设备不同步；写文章/编辑/删除入口均由前端根据 `is_superuser` 控制显隐，后端文章 CRUD 接口就绪后应改为服务端侧权限校验。
-- 音乐播放器的音频文件不随项目分发（`public/music/` 内仅说明文件），需自行放入音频文件或由博主在歌单弹窗上传（上传接口 `POST /__music/upload` 由 dev 环境 Vite 插件提供、无服务端鉴权，生产环境需另行实现）；推荐分享、生活记录、我的项目、关于页的增删改同样为本地记录，仅当前浏览器生效。
-- 文章列表搜索为纯前端过滤，数据量大时需改为后端检索。
-- `index.html` 中的 `<title>` 与 `description` 仍为占位文案（“XXX - 个人博客”），正式上线前需替换；站点名、主题色与文案主要在 `src/config/site-content.json` 与 `src/router/index.ts` 中维护。
-- 项目未配置 ESLint / Prettier 等代码规范工具，`package.json` 中仅有 `dev` / `build` / `preview` 三个脚本。
+- 关于页编辑、推荐分享、生活记录、我的项目仍为前端 localStorage 实现（仅当前浏览器生效、跨设备不同步）；后端已具备认证与文章 CRUD，可按同样模式逐步服务端化。
+- 存量文章需由博主在「AI 设置 → 重建知识库」做一次全量收录（嵌入模型已固定），此后发布 / 编辑 / 删除会自动同步向量库。
+- 项目未配置自动化测试与 CI（前端无单测、后端 `tests.py` 为空），回归依赖手工验证。
+- 生产部署需手工执行构建与 Nginx / ASGI 配置（详见根目录 README 的 FAQ Q8）；音乐上传仅做扩展名与大小校验，建议同时在 Nginx 层限制请求体大小。
+- 通道层默认单进程内存实现（memory），多 worker 部署需切换 redis 通道层（`CHANNEL_LAYER_BACKEND=redis`）。
 *（内容由AI生成，仅供参考）*
