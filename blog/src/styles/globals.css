@@ -226,6 +226,16 @@ html.night {
   background-color: #02030a;
 }
 
+/* ---- 夜间卡片：取消 backdrop-filter ----
+   星层是全屏持续闪烁动画，卡片若保留 backdrop-filter，浏览器需要对每张卡片
+   背后的动画背景逐帧重新采样模糊（低配 GPU 明显卡顿）。夜间卡片底色加深到
+   0.72 不透明度作为补偿，肉眼几乎看不出与模糊版的差异。 */
+html.night .card {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background-color: rgba(18, 30, 52, 0.72);
+}
+
 /* ---- 夜间背景渐变层：常驻覆盖视口，白天透明 ----
    background-image 本身不可 transition，因此拆为独立图层用 opacity 淡入/淡出；
    pointer-events:none 不拦截点击，z-index(0) 低于正文/卡片 main(z-10)。 */
@@ -244,17 +254,18 @@ html.night body::before {
   opacity: 1;
 }
 
-/* ---- 夜间星星层（纯 CSS）：radial-gradient 平铺生成星点 + filter 明暗闪烁 ----
-   两个伪元素常驻（白天 opacity:0 隐藏），昼夜切换通过 opacity 过渡平滑显隐；
-   闪烁用 filter: opacity() 而非 opacity 属性，避免与「层显隐过渡」互相覆盖。
+/* ---- 夜间星星层（纯 CSS）：radial-gradient 平铺生成星点 + opacity 明暗闪烁 ----
+   两个伪元素常驻（白天 opacity:0 隐藏），昼夜切换通过 opacity 过渡平滑显隐。
+   闪烁必须用 opacity 属性而非 filter: opacity()：后者不是合成器友好属性，
+   低配 GPU 上每帧都要对全屏层做滤镜处理，是夜间卡顿的主因之一。
    pointer-events:none 不拦截鼠标点击；z-index(0) 低于正文/卡片所在的 main(z-10)。 */
 @keyframes star-twinkle {
   0%,
   100% {
-    filter: opacity(0.3);
+    opacity: 0.3;
   }
   50% {
-    filter: opacity(1);
+    opacity: 1;
   }
 }
 
@@ -306,6 +317,8 @@ html::before {
 
 html.night::before {
   animation: star-twinkle 4s ease-in-out infinite;
+  /* 提示合成器：透明度动画在独立层上直接混合，避免每帧重绘全屏层 */
+  will-change: opacity;
 }
 
 /* 微星层：星点更小、密度更高，闪烁周期错开形成层次感 */
@@ -338,6 +351,7 @@ html::after {
 html.night::after {
   animation: star-twinkle 6.5s ease-in-out infinite;
   animation-delay: -2.6s;
+  will-change: opacity;
 }
 
 /* 尊重系统「减少动态效果」偏好：关闭闪烁，保留静态星点 */
