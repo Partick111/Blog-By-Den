@@ -183,13 +183,12 @@ def _with_embed(action: str, fn, space: str | None = None):
     raise RAGError(f"{action}失败{detail}")
 
 
-def _client() -> MilvusClient:
-    """连接 Milvus 并切到 blogRAG 库（库不存在时自动创建）
+_client_lock = threading.Lock()
+_lite_client: MilvusClient | None = None
 
-    URI 以 http(s):// 开头时连接 Milvus 服务（Standalone / 云端），可建库切库；
-    其余情况视为本地文件路径，走 Milvus Lite（内嵌模式，只有 default 库，
-    不支持多 database，低内存服务器部署用，见 .env.example 的 MILVUS_URI 说明）。
-    """
+
+def _connect() -> MilvusClient:
+    """建立到 Milvus 的连接（HTTP 模式切到 blogRAG 库，Lite 模式跳过）"""
     try:
         client = MilvusClient(uri=settings.MILVUS_URI, timeout=10)
         if settings.MILVUS_URI.startswith("http"):
@@ -199,6 +198,25 @@ def _client() -> MilvusClient:
     except Exception as e:  # noqa: BLE001
         raise RAGError(f"Milvus 向量库连接失败（请确认 Milvus 已启动）：{str(e)[:160]}") from e
     return client
+
+
+def _client() -> MilvusClient:
+    """获取 Milvus 客户端
+
+    URI 以 http(s):// 开头时连接 Milvus 服务（Standalone / 云端），每次新建；
+    其余情况视为本地文件路径，走 Milvus Lite（内嵌子进程服务，低内存部署用，
+    只有 default 库，不支持多 database，见 .env.example 的 MILVUS_URI 说明）。
+    Lite 模式用锁 + 进程级单例复用客户端：daphne 线程池并发调用时，
+    并发创建会竞争启动内嵌服务，表现为随机「Fail connecting to server
+    on 127.0.0.1:<随机端口>」。
+    """
+    global _lite_client
+    if settings.MILVUS_URI.startswith("http"):
+        return _connect()
+    with _client_lock:
+        if _lite_client is None:
+            _lite_client = _connect()
+        return _lite_client
 
 
 def _safe_slug(slug: str) -> str:
