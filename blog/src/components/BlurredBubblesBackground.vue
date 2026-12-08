@@ -233,14 +233,34 @@ function start() {
         stampOccupancy(b.x, b.y, b.r * 0.6)
       }
     }
+    /** 解析 #rrggbb / #rrggbbaa 为 rgba 字符串（alphaScale 用于整体透明衰减） */
+    function toRgba(hex: string, alphaScale = 1): string {
+      let h = hex.replace('#', '')
+      if (h.length === 3) h = h.split('').map((c) => c + c).join('')
+      const r = parseInt(h.slice(0, 2), 16)
+      const g = parseInt(h.slice(2, 4), 16)
+      const b = parseInt(h.slice(4, 6), 16)
+      const a = (h.length >= 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1) * alphaScale
+      return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`
+    }
+
+    /**
+     * 用径向渐变绘制柔边气泡，替代原先的 ctx.filter 大半径模糊：
+     * 视觉效果接近，但免去每帧 6 次高斯模糊 + 全屏 CSS blur 的 GPU 开销。
+     * 外扩半径由原模糊量（b.blur，200~400）换算，保留每个气泡的柔度差异。
+     */
     function draw() {
       for (const b of bubbles) {
+        const outerR = b.r * 1.2 + b.blur * 0.5
+        const gradient = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, outerR)
+        gradient.addColorStop(0, toRgba(b.color))
+        gradient.addColorStop(0.45, toRgba(b.color, 0.5))
+        gradient.addColorStop(1, toRgba(b.color, 0))
         ctx.save()
-        ctx.filter = `blur(${b.blur}px)`
         ctx.globalAlpha = 0.8
+        ctx.fillStyle = gradient
         ctx.beginPath()
-        ctx.fillStyle = b.color
-        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2)
+        ctx.arc(b.x, b.y, outerR, 0, Math.PI * 2)
         ctx.fill()
         ctx.restore()
       }
@@ -308,7 +328,7 @@ watch(
 <template>
   <div
     class="fixed inset-0 z-0 overflow-hidden"
-    style="filter: blur(50px); opacity: 1; transition: opacity 1s"
+    style="opacity: 1; transition: opacity 1s"
   >
     <canvas ref="canvasRef" class="h-full w-full" style="display: block"></canvas>
   </div>
