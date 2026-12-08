@@ -13,6 +13,7 @@ import WriteButtons from '@/components/cards/WriteButtons.vue'
 import BeianCard from '@/components/cards/BeianCard.vue'
 import AIChatEntry from '@/components/AIChatEntry.vue'
 import ArtWallModal from '@/components/ArtWallModal.vue'
+import { Images } from 'lucide-vue-next'
 import { useCenter } from '@/composables/useCenter'
 import { useSize } from '@/composables/useSize'
 import { useConfigStore } from '@/stores/config'
@@ -41,19 +42,20 @@ const artStyle = computed(() => ({
 
 /* ---- 美术图（art-card） ---- */
 /* 优先展示博主在照片墙设置的首页封面（/api/art/cover/），
-   未设置时回退 site-content 的 currentArtImageId 内置配置 */
+   未设置时回退 site-content 的 currentArtImageId 内置配置；
+   内置图与封面均为空时返回空串，模板渲染占位卡（点击仍可打开照片墙上传） */
 const artUrl = computed(() => {
   if (artStore.coverUrl) return artStore.coverUrl
   const images = site.value.artImages ?? []
   const current = images.find(i => i.id === site.value.currentArtImageId)
-  return current?.url || images[0]?.url || '/images/art/cat.svg'
+  return current?.url || images[0]?.url || ''
 })
 
-/* 美术图点击：打开照片墙弹窗（展示 artImages 全部图片，墙内可再放大） */
+/* 美术图点击：打开照片墙弹窗（上传 / 设封面 / 放大预览都在墙内） */
 const artWallVisible = ref(false)
 
 function openArt() {
-  if (artUrl.value) artWallVisible.value = true
+  artWallVisible.value = true
 }
 </script>
 
@@ -84,11 +86,23 @@ function openArt() {
         class="!p-1"
       >
         <img
+          v-if="artUrl"
           :src="artUrl"
           alt="wall art"
           class="h-full w-full cursor-pointer rounded-[34px] object-cover"
           @click="openArt"
         />
+        <!-- 无封面也无内置图时的占位：点击打开照片墙，博主可上传并设为封面 -->
+        <div
+          v-else
+          class="text-secondary flex h-full w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-[34px]"
+          style="background: linear-gradient(135deg, #e8f4fa 0%, #d4e8f3 100%)"
+          title="打开照片墙"
+          @click="openArt"
+        >
+          <Images :size="28" />
+          <span class="text-xs">照片墙</span>
+        </div>
       </Card>
     </HomeDraggableLayer>
 

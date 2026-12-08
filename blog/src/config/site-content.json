@@ -15,12 +15,8 @@
     "colorArticle": "#ffffffcc"
   },
   "backgroundColors": ["#f7da3987", "#8fdbe9", "#fffef8"],
-  "artImages": [
-    { "id": "cat", "url": "/images/art/cat.png" },
-    { "id": "a46372ff45bc5524", "url": "/images/art/a46372ff45bc5524.jpg" },
-    { "id": "1c7b726fe720679b", "url": "/images/art/1c7b726fe720679b.jpg" }
-  ],
-  "currentArtImageId": "1c7b726fe720679b",
+  "artImages": [],
+  "currentArtImageId": "",
   "backgroundImages": [{ "id": "", "url": "" }],
   "currentBackgroundImageId": "",
   "socialButtons": [
