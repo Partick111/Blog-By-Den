@@ -161,7 +161,7 @@ blog/
 
 ### 5.1 文章数据接口（服务端为唯一数据源）
 
-`src/api/blog.ts` 全部走 Django 后端，不再有本地数据源开关；axios 实例（`src/api/client.ts`）的 `API_BASE` 取 `VITE_API_BASE_URL`，默认 `/api`，超时 15 秒：
+`src/api/blog.ts` 全部走 Django 后端，不再有本地数据源开关；axios 实例（`src/api/client.ts`）的 `API_BASE` 取 `VITE_API_BASE_URL`，默认 `/api`，超时 15 秒；开发代理目标默认 `http://127.0.0.1:8080`，可用 `blog/.env` 的 `VITE_DEV_PROXY_TARGET` 覆盖（`/ws` 自动换算为 `ws://`）：
 
 | 用途 | 请求 | 权限 / 说明 |
 | --- | --- | --- |
@@ -362,7 +362,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 **Q2：为什么项目里没有 `.env` 文件？**
 
-前端默认 API 前缀为 `/api`，经 Vite 代理到 `127.0.0.1:8080`，无需环境变量；仅当后端不在本机 8080 或需直连其他地址时，才新建 `.env` 设置 `VITE_API_BASE_URL`（见 5.1 节）。
+前端默认 API 前缀为 `/api`，经 Vite 代理到 `127.0.0.1:8080`，无需环境变量；后端换地址时新建 `blog/.env` 设置 `VITE_DEV_PROXY_TARGET`（开发代理目标），需要直连其他 API 前缀时再设 `VITE_API_BASE_URL`（见 5.1 节）。
 
 **Q3：开发服务器为什么固定在 2026 端口？改端口要动哪里？**
 

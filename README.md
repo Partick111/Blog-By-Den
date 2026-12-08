@@ -151,7 +151,7 @@ npm run build      # 类型检查 + 生产构建（产物在 dist/）
 npm run preview    # 本地预览构建产物
 ```
 
-前端无需 `.env` 即可运行：`/api`、`/media`、`/ws` 由 Vite 代理到后端 8080（`VITE_API_BASE_URL` 可覆盖 API 前缀，默认 `/api`）；文章、歌单、统计、认证、AI 均来自后端。
+前端无需 `.env` 即可运行：`/api`、`/media`、`/ws` 由 Vite 代理到后端 8080（`VITE_API_BASE_URL` 可覆盖 API 前缀，默认 `/api`；`VITE_DEV_PROXY_TARGET` 可覆盖开发代理目标，默认 `http://127.0.0.1:8080`，`/ws` 自动换算为 `ws://`）；文章、歌单、统计、认证、AI 均来自后端。
 
 ### 4.5 首次使用 AI 助手
 
