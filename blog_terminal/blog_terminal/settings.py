@@ -243,6 +243,8 @@ REST_FRAMEWORK = {
         "ai-chat": "30/min",
         # 配置连通性测试：每次会真实请求外部模型，防高频刷嵌入 Key 额度
         "ai-config-test": "10/min",
+        # 文章摘要生成：每次会真实请求外部大模型（仅博主可用）
+        "ai-summarize": "10/min",
     },
     # 统一错误格式为 { "detail": "..." }（见 blog/exceptions.py）
     "EXCEPTION_HANDLER": "blog.exceptions.api_exception_handler",

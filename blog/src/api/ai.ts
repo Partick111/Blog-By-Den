@@ -5,6 +5,7 @@
  * - /ai/chat/          对话（LangGraph：知识库混合检索 → 未命中则联网搜索）
  * - /ai/config/        GET 读配置（Key 打码）/ PUT 保存（登录即可，按用户隔离）
  * - /ai/config/test/   模型连通性测试（登录即可）
+ * - /ai/summarize/     用用户自己的大模型为文章正文生成摘要（仅博主）
  * - /ai/rag/index/     索引单篇文章（保存 / 编辑文章后调用，仅博主）
  * - /ai/rag/delete/    删除文章向量（删除文章后调用，仅博主）
  * - /ai/rag/rebuild/   全量重建知识库（仅博主）
@@ -88,6 +89,16 @@ export function testAIModel(payload: {
     url: '/ai/config/test/',
     method: 'POST',
     data: payload,
+    timeout: 60000
+  })
+}
+
+/** 用当前用户配置的大模型为文章正文生成摘要（仅博主；返回摘要文本，可再手改） */
+export function summarizeArticle(content: string) {
+  return request<{ summary: string }>({
+    url: '/ai/summarize/',
+    method: 'POST',
+    data: { content },
     timeout: 60000
   })
 }

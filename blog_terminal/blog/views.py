@@ -395,6 +395,58 @@ class AIConfigTestView(APIView):
             return Response({"ok": False, "detail": f"{type(e).__name__}: {str(e)[:300]}"})
 
 
+class AISummarizeView(APIView):
+    """POST /api/ai/summarize/ 用当前用户配置的大模型为文章正文生成摘要（仅博主）
+
+    请求：{ content }（纯文本；超长自动截取前部用于概括）
+    响应：{ summary }（生成后仍可在发布 / 编辑表单中手改；留空则后端按正文自动截取）
+    """
+
+    permission_classes = [IsAuthenticated]
+    # 每用户 10 次/分钟：每次都会真实请求外部大模型
+    throttle_scope = "ai-summarize"
+    MAX_INPUT = 4000
+    MAX_SUMMARY = 300  # 与 Article.summary max_length 一致
+
+    def post(self, request):
+        denied = require_superuser(request)
+        if denied:
+            return denied
+        content = str(request.data.get("content") or "").strip()
+        if not content:
+            return Response(
+                {"detail": "正文为空，无法生成摘要"}, status=status.HTTP_400_BAD_REQUEST
+            )
+        cfg = AIConfig.load(request.user)
+        if not (cfg.llm_model and cfg.llm_base_url and cfg.llm_api_key):
+            return Response(
+                {"detail": "请先在 AI 设置中配置大模型（模型 / 接口地址 / API Key）"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        prompt = (
+            "请为以下文章写一段中文摘要：不超过 80 字，概括核心内容，"
+            "直接输出摘要正文，不要任何前缀、引号或解释。\n\n"
+            f"文章内容：\n{content[: self.MAX_INPUT]}"
+        )
+        try:
+            llm = make_llm(cfg.llm_base_url, cfg.llm_model, cfg.llm_api_key, timeout=45)
+            reply = llm.invoke(prompt)
+            summary = str(reply.content or "").strip()
+        except Exception as e:  # noqa: BLE001
+            return Response(
+                {"detail": f"摘要生成失败：{type(e).__name__}: {str(e)[:200]}"},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        # 模型偶发会用引号包裹，去掉首尾成对引号 / 换行
+        summary = summary.strip("「」『』“”\"' \n")
+        if not summary:
+            return Response(
+                {"detail": "模型未返回摘要内容，请重试"}, status=status.HTTP_502_BAD_GATEWAY
+            )
+        return Response({"summary": summary[: self.MAX_SUMMARY]})
+
+
 class AIRagIndexView(APIView):
     """POST /api/ai/rag/index/ 索引单篇文章（仅博主；文章保存 / 编辑后由前端调用）
 

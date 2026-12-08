@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Editor from '@tinymce/tinymce-vue'
-import { ImagePlus, Loader2, X } from 'lucide-vue-next'
-import { ragIndexArticle } from '@/api/ai'
+import { ImagePlus, Loader2, Sparkles, X } from 'lucide-vue-next'
+import { ragIndexArticle, summarizeArticle } from '@/api/ai'
 import { createArticle, getCategories, uploadArticleImage } from '@/api/blog'
 import { htmlToPlainText } from '@/utils/article-text'
 import { useAuthStore } from '@/stores/auth'
@@ -27,6 +27,9 @@ const category = ref('')
 /** 封面图 URL（可选）：先落临时区，发布时后端归位到文章目录 media/blogs/<slug>/ */
 const cover = ref('')
 const content = ref('')
+/** 摘要（可选）：留空时后端自动截取正文开头，可手填或点「AI 生成」 */
+const summary = ref('')
+const summarizing = ref(false)
 const error = ref('')
 const success = ref('')
 const submitting = ref(false)
@@ -58,6 +61,25 @@ async function onCoverPicked(e: Event) {
 
 /** TinyMCE 自托管配置：见 utils/tinymce.ts */
 const init = makeTinyMceInit(340)
+
+/** AI 生成摘要：取当前正文纯文本交给用户配置的大模型概括（生成后仍可手改） */
+async function generateSummary() {
+  const plainText = htmlToPlainText(content.value)
+  if (!plainText) {
+    error.value = '请先填写正文，再生成摘要'
+    return
+  }
+  error.value = ''
+  summarizing.value = true
+  try {
+    const out = await summarizeArticle(plainText)
+    summary.value = out.summary
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '摘要生成失败，请稍后重试'
+  } finally {
+    summarizing.value = false
+  }
+}
 
 watch(visible, isOpen => {
   if (isOpen) {
@@ -128,6 +150,7 @@ async function publishFlow(trimmedTitle: string, plainText: string) {
       category: category.value,
       content: content.value,
       format: 'html',
+      summary: summary.value.trim() || undefined,
       cover: cover.value || undefined
     })
     const articleTitle = article.config?.title || trimmedTitle
@@ -136,6 +159,7 @@ async function publishFlow(trimmedTitle: string, plainText: string) {
     category.value = ''
     content.value = ''
     cover.value = ''
+    summary.value = ''
     // 同步 AI 知识库（RAG）：失败不阻塞发布结果，提示可稍后在设置中重建
     let ragNote = '，已同步到 AI 知识库'
     try {
@@ -259,6 +283,31 @@ async function publishFlow(trimmedTitle: string, plainText: string) {
               tinymce-script-src="/tinymce/tinymce.min.js"
             />
           </div>
+        </div>
+
+        <div class="mb-3">
+          <div class="mb-1 flex items-center justify-between">
+            <span class="text-secondary block text-xs">摘要（可选，留空自动截取正文开头）</span>
+            <button
+              type="button"
+              class="text-secondary hover:text-brand flex items-center gap-1 rounded-lg border px-2 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+              :disabled="summarizing || submitting"
+              title="用 AI 根据正文生成摘要"
+              @click="generateSummary"
+            >
+              <Loader2 v-if="summarizing" :size="12" class="animate-spin" />
+              <Sparkles v-else :size="12" />
+              {{ summarizing ? '生成中…' : 'AI 生成' }}
+            </button>
+          </div>
+          <textarea
+            v-model="summary"
+            rows="2"
+            maxlength="300"
+            placeholder="一句话概括本文内容，显示在文章列表与首页卡片"
+            class="text-primary w-full resize-none rounded-2xl border px-3 py-2 text-sm outline-none"
+            style="background-color: var(--color-card)"
+          />
         </div>
 
         <p v-if="error" class="text-xs" style="color: #e5484d">{{ error }}</p>

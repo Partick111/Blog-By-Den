@@ -2,8 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Editor from '@tinymce/tinymce-vue'
-import { ArrowLeft, ImagePlus, Loader2, Save, X } from 'lucide-vue-next'
-import { ragIndexArticle } from '@/api/ai'
+import { ArrowLeft, ImagePlus, Loader2, Save, Sparkles, X } from 'lucide-vue-next'
+import { ragIndexArticle, summarizeArticle } from '@/api/ai'
 import { getBlogDetail, getCategories, updateArticle, uploadArticleImage } from '@/api/blog'
 import { apiErrorMessage } from '@/api/client'
 import { htmlToPlainText } from '@/utils/article-text'
@@ -27,6 +27,9 @@ const category = ref('')
 /** 封面图 URL（可选）：新图先落临时区，保存时后端归位到 media/blogs/<slug>/ */
 const cover = ref('')
 const content = ref('')
+/** 摘要：留空时后端自动截取正文开头，可手填或点「AI 生成」 */
+const summary = ref('')
+const summarizing = ref(false)
 /** 原始发布日期：编辑不改变发布日期 */
 const date = ref('')
 
@@ -72,6 +75,7 @@ onMounted(async () => {
     category.value = detail.config?.categories?.[0] || ''
     date.value = detail.config?.date || ''
     cover.value = detail.config?.cover || ''
+    summary.value = detail.config?.summary || ''
     // 编辑页统一用富文本：Markdown 正文先轻量转为 HTML；富文本直接载入原始 HTML
     content.value =
       detail.format === 'markdown' && typeof detail.raw === 'string'
@@ -95,6 +99,24 @@ async function loadCategories() {
 
 /** 正文纯文本（用于非空校验） */
 const plainText = computed(() => htmlToPlainText(content.value))
+
+/** AI 生成摘要：取当前正文纯文本交给用户配置的大模型概括（生成后仍可手改） */
+async function generateSummary() {
+  if (!plainText.value) {
+    saveError.value = '请先填写正文，再生成摘要'
+    return
+  }
+  saveError.value = ''
+  summarizing.value = true
+  try {
+    const out = await summarizeArticle(plainText.value)
+    summary.value = out.summary
+  } catch (err) {
+    saveError.value = err instanceof Error ? err.message : '摘要生成失败，请稍后重试'
+  } finally {
+    summarizing.value = false
+  }
+}
 
 function save() {
   saveError.value = ''
@@ -130,6 +152,7 @@ async function saveFlow() {
       category: category.value,
       content: content.value,
       format: 'html',
+      summary: summary.value.trim(),
       cover: cover.value,
       date: date.value || undefined
     })
@@ -273,6 +296,31 @@ function backToPost() {
         <div class="overflow-hidden rounded-2xl border">
           <Editor v-model="content" :init="init" tinymce-script-src="/tinymce/tinymce.min.js" />
         </div>
+      </div>
+
+      <div class="mb-3">
+        <div class="mb-1 flex items-center justify-between">
+          <span class="text-secondary block text-xs">摘要（可选，留空自动截取正文开头）</span>
+          <button
+            type="button"
+            class="text-secondary hover:text-brand flex items-center gap-1 rounded-lg border px-2 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+            :disabled="summarizing || saving"
+            title="用 AI 根据正文生成摘要"
+            @click="generateSummary"
+          >
+            <Loader2 v-if="summarizing" :size="12" class="animate-spin" />
+            <Sparkles v-else :size="12" />
+            {{ summarizing ? '生成中…' : 'AI 生成' }}
+          </button>
+        </div>
+        <textarea
+          v-model="summary"
+          rows="2"
+          maxlength="300"
+          placeholder="一句话概括本文内容，显示在文章列表与首页卡片"
+          class="text-primary w-full resize-none rounded-2xl border px-3 py-2 text-sm outline-none"
+          style="background-color: var(--color-card)"
+        />
       </div>
 
       <p v-if="saveError" class="text-xs" style="color: #e5484d">{{ saveError }}</p>
