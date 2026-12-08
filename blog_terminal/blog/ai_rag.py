@@ -184,12 +184,18 @@ def _with_embed(action: str, fn, space: str | None = None):
 
 
 def _client() -> MilvusClient:
-    """连接 Milvus 并切到 blogRAG 库（库不存在时自动创建）"""
+    """连接 Milvus 并切到 blogRAG 库（库不存在时自动创建）
+
+    URI 以 http(s):// 开头时连接 Milvus 服务（Standalone / 云端），可建库切库；
+    其余情况视为本地文件路径，走 Milvus Lite（内嵌模式，只有 default 库，
+    不支持多 database，低内存服务器部署用，见 .env.example 的 MILVUS_URI 说明）。
+    """
     try:
         client = MilvusClient(uri=settings.MILVUS_URI, timeout=10)
-        if settings.MILVUS_DB_NAME not in client.list_databases():
-            client.create_database(db_name=settings.MILVUS_DB_NAME)
-        client.use_database(db_name=settings.MILVUS_DB_NAME)
+        if settings.MILVUS_URI.startswith("http"):
+            if settings.MILVUS_DB_NAME not in client.list_databases():
+                client.create_database(db_name=settings.MILVUS_DB_NAME)
+            client.use_database(db_name=settings.MILVUS_DB_NAME)
     except Exception as e:  # noqa: BLE001
         raise RAGError(f"Milvus 向量库连接失败（请确认 Milvus 已启动）：{str(e)[:160]}") from e
     return client
@@ -230,7 +236,9 @@ def _ensure_collection(client: MilvusClient, dim: int) -> None:
     schema.add_field("text", DataType.VARCHAR, max_length=8192)
     schema.add_field("vector", DataType.FLOAT_VECTOR, dim=dim)
     index_params = client.prepare_index_params()
-    index_params.add_index(field_name="vector", index_type="AUTOINDEX", metric_type="COSINE")
+    # Milvus Lite 仅内置 FLAT 索引；HTTP 服务端用 AUTOINDEX（自动选优）
+    index_type = "AUTOINDEX" if settings.MILVUS_URI.startswith("http") else "FLAT"
+    index_params.add_index(field_name="vector", index_type=index_type, metric_type="COSINE")
     client.create_collection(
         collection_name=settings.AI_RAG_COLLECTION, schema=schema, index_params=index_params
     )

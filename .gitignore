@@ -24,6 +24,8 @@ db.sqlite3-journal
 media/
 staticfiles/
 *.log
+# Milvus Lite 本地向量库文件（运行时生成，不入库）
+blog_terminal/milvus.db
 
 # RAG 嵌入元信息（运行时生成，随向量集合变化，不入库）
 blog_terminal/.rag_embed_meta.json

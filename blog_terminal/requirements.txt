@@ -14,6 +14,8 @@ langchain-openai>=1.6
 langchain-text-splitters>=1.1
 # Milvus 向量库客户端（MilvusClient 风格 API，要求 3.x）
 pymilvus>=3.0
+# 可选：Milvus Lite（无独立 Milvus 服务的轻量部署；HTTP URI 场景不需要）
+# milvus-lite>=2.4
 # BM25 关键词检索 + 中文分词（混合检索）
 rank_bm25>=0.2
 jieba>=0.42
