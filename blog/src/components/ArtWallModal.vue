@@ -254,11 +254,13 @@ watch(visible, v => {
 
 <style scoped>
 /* 全屏面板背景：白天用页面底色；夜间 --color-bg 是 transparent，用不透明深色兜底
-   （这里不用 backdrop-filter，避免夜间滚动时逐帧重采样卡顿） */
+   （这里不用 backdrop-filter，避免夜间滚动时逐帧重采样卡顿）
+   注意：夜间规则必须整体放进 :global()，否则编译后 .artwall-panel 会被截掉，
+   变成给 html 设背景，面板仍拿 transparent。 */
 .artwall-panel {
   background-color: var(--color-bg);
 }
-:global(html.night) .artwall-panel {
+:global(html.night .artwall-panel) {
   background-color: #0b1222;
 }
 
