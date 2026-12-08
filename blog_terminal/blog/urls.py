@@ -14,6 +14,7 @@ from .content import (
     ShareLinkListView,
 )
 from .music import MusicDeleteView, MusicListView, MusicUploadView
+from .art import ArtDeleteView, ArtListView, ArtUploadView
 
 urlpatterns = [
     # 认证
@@ -33,6 +34,10 @@ urlpatterns = [
     path("music/", MusicListView.as_view(), name="music-list"),
     path("music/upload/", MusicUploadView.as_view(), name="music-upload"),
     path("music/<str:filename>/", MusicDeleteView.as_view(), name="music-delete"),
+    # 照片墙（列表公开；上传 / 删除仅博主）——upload 必须在 <filename> 之前匹配
+    path("art/", ArtListView.as_view(), name="art-list"),
+    path("art/upload/", ArtUploadView.as_view(), name="art-upload"),
+    path("art/<str:filename>/", ArtDeleteView.as_view(), name="art-delete"),
     # 站点内容（读公开、写仅博主）：我的项目 / 生活记录 / 分享链接 / 关于页
     path("projects/", ProjectListView.as_view(), name="project-list"),
     path("projects/<int:pk>/", ProjectDetailView.as_view(), name="project-detail"),

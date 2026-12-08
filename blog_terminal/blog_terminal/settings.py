@@ -212,6 +212,9 @@ MEDIA_ROOT = BASE_DIR / "media"
 # 音乐子目录名与单文件上传上限（MB）
 MUSIC_DIR = env("MUSIC_DIR", default="music")
 MUSIC_UPLOAD_MAX_MB = env.int("MUSIC_UPLOAD_MAX_MB", default=100)
+# 照片墙子目录名与单文件上传上限（MB），文件落在 MEDIA_ROOT/<ART_DIR>/
+ART_DIR = env("ART_DIR", default="art")
+ART_UPLOAD_MAX_MB = env.int("ART_UPLOAD_MAX_MB", default=10)
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

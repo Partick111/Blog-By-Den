@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import Card from '@/components/Card.vue'
 import HomeDraggableLayer from '@/components/HomeDraggableLayer.vue'
 import HiCard from '@/components/cards/HiCard.vue'
@@ -12,6 +12,7 @@ import ShareCard from '@/components/cards/ShareCard.vue'
 import WriteButtons from '@/components/cards/WriteButtons.vue'
 import BeianCard from '@/components/cards/BeianCard.vue'
 import AIChatEntry from '@/components/AIChatEntry.vue'
+import ArtWallModal from '@/components/ArtWallModal.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useSize } from '@/composables/useSize'
 import { useConfigStore } from '@/stores/config'
@@ -43,8 +44,11 @@ const artUrl = computed(() => {
   return current?.url || images[0]?.url || '/images/art/cat.svg'
 })
 
+/* 美术图点击：打开照片墙弹窗（展示 artImages 全部图片，墙内可再放大） */
+const artWallVisible = ref(false)
+
 function openArt() {
-  if (artUrl.value) window.open(artUrl.value, '_blank', 'noopener')
+  if (artUrl.value) artWallVisible.value = true
 }
 </script>
 
@@ -97,5 +101,8 @@ function openArt() {
     <!-- 首页右下角固定位：原 LikeButton 点赞按钮已由 AI 聊天入口（AIChatEntry）接替（原 LikeButton.vue 组件文件未改动，仍用于详情页侧栏与关于页）。
          新入口自带 fixed right-5 bottom-5 z-50 定位 + 右侧滑出聊天面板（z-60），移动端保持 fixed 且不被卡片遮挡。 -->
     <AIChatEntry />
+
+    <!-- 照片墙弹窗：art 卡片点击打开，瀑布流展示全部美术图 -->
+    <ArtWallModal v-model:open="artWallVisible" />
   </div>
 </template>
