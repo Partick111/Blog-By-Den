@@ -5,7 +5,9 @@
  * - 列表：GET /api/art/（文件存 MEDIA_ROOT/art/，公开）
  * - 上传：POST /api/art/upload/（仅博主，multipart + JWT）
  * - 删除：DELETE /api/art/<filename>/（仅博主）
- * 展示方：首页 ArtWallModal 将服务端图与本 site-content 内置图合并渲染。
+ * - 首页封面：GET /api/art/cover/ 公开读取，PUT 仅博主设置
+ * 展示方：首页 ArtWallModal 将服务端图与 site-content 内置图合并渲染；
+ * HomeView 的 art 卡片优先展示 coverUrl，为空时回退内置配置。
  */
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
@@ -33,6 +35,8 @@ export const useArtStore = defineStore('art', () => {
   const loading = ref(false)
   /** 列表加载错误（后端不可达等） */
   const loadError = ref('')
+  /** 首页封面地址（后端单例；空串表示未设置，前端回退 site-content 默认） */
+  const coverUrl = ref('')
 
   /** 从后端拉取照片墙列表（GET /api/art/，公开接口） */
   async function load() {
@@ -94,19 +98,43 @@ export const useArtStore = defineStore('art', () => {
     return { uploaded, failed }
   }
 
+  /** 拉取当前首页封面（GET /api/art/cover/，公开接口） */
+  async function loadCover() {
+    try {
+      const data = await request<{ url?: string }>({ url: '/art/cover/', method: 'GET' })
+      coverUrl.value = typeof data?.url === 'string' ? data.url : ''
+    } catch {
+      /* 后端不可达：保持空值，首页回退默认封面 */
+    }
+  }
+
+  /** 设置首页封面；成功返回空串，失败返回可展示的错误原因 */
+  async function setCover(url: string): Promise<string> {
+    try {
+      await request({ url: '/art/cover/', method: 'PUT', data: { url } })
+      coverUrl.value = url
+      return ''
+    } catch (e) {
+      return apiErrorMessage(e, '设置封面失败，请稍后重试')
+    }
+  }
+
   /** 删除服务端图片；成功返回空串，失败返回可展示的错误原因 */
   async function removeImage(file: string): Promise<string> {
     try {
       await request({ url: `/art/${encodeURIComponent(file)}/`, method: 'DELETE' })
       images.value = images.value.filter(i => i.file !== file)
+      // 若被删的是当前封面，后端已清空，这里同步刷新本地状态
+      void loadCover()
       return ''
     } catch (e) {
       return apiErrorMessage(e, '删除失败，请稍后重试')
     }
   }
 
-  /** 首次创建时拉取列表 */
+  /** 首次创建时拉取列表与首页封面 */
   void load()
+  void loadCover()
 
-  return { images, loading, loadError, load, uploadImages, removeImage }
+  return { images, loading, loadError, coverUrl, load, loadCover, setCover, uploadImages, removeImage }
 })

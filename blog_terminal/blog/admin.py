@@ -4,6 +4,7 @@ from .models import (
     AboutContent,
     ArticleLike,
     ArticleStats,
+    ArtCover,
     LifeRecord,
     Project,
     ShareLink,
@@ -64,3 +65,14 @@ class AboutContentAdmin(admin.ModelAdmin):
     def has_add_permission(self, request):
         # 单例：已有记录时隐藏新增入口
         return not AboutContent.objects.exists()
+
+
+@admin.register(ArtCover)
+class ArtCoverAdmin(admin.ModelAdmin):
+    """首页美术图封面（单例，存照片墙图片地址）"""
+
+    list_display = ("image_url", "updated_at")
+
+    def has_add_permission(self, request):
+        # 单例：已有记录时隐藏新增入口
+        return not ArtCover.objects.exists()

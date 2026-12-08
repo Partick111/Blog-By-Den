@@ -8,7 +8,7 @@
  * { id, url } 即可出现在墙内（顺序即数组顺序）。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Images, Loader2, Plus, Trash2, X } from 'lucide-vue-next'
+import { Images, Loader2, Plus, Star, Trash2, X } from 'lucide-vue-next'
 import { useConfigStore } from '@/stores/config'
 import { useArtStore } from '@/stores/art'
 import { useAuthStore } from '@/stores/auth'
@@ -44,6 +44,8 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
 /** 正在删除的文件名（null 表示无删除进行中） */
 const removing = ref<string | null>(null)
+/** 正在设为封面的图片 url（空串表示无进行中） */
+const settingCover = ref('')
 const uploadTip = ref('')
 const uploadError = ref('')
 
@@ -81,6 +83,26 @@ async function removeImage(item: WallItem) {
     else uploadTip.value = '已删除 1 张照片'
   } finally {
     removing.value = null
+  }
+}
+
+/** 是否已是当前首页封面 */
+function isCover(item: WallItem): boolean {
+  return artStore.coverUrl === item.url
+}
+
+/** 设为首页封面（存在后端，访客与所有设备看到同一张） */
+async function makeCover(item: WallItem) {
+  if (settingCover.value || isCover(item)) return
+  settingCover.value = item.url
+  uploadTip.value = ''
+  uploadError.value = ''
+  try {
+    const err = await artStore.setCover(item.url)
+    if (err) uploadError.value = err
+    else uploadTip.value = '已设为首页封面'
+  } finally {
+    settingCover.value = ''
   }
 }
 
@@ -194,19 +216,40 @@ watch(visible, v => {
                 class="w-full cursor-zoom-in rounded-2xl object-cover shadow-sm transition-all duration-300 hover:scale-[1.02] hover:shadow-lg"
                 @click="preview = img.url"
               />
-              <!-- 删除入口：仅博主、仅服务端上传的图（内置 public 图不提供删除） -->
-              <button
-                v-if="auth.isSuperuser && img.file"
-                type="button"
-                class="absolute top-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/50 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/70"
-                :disabled="removing !== null"
-                title="删除这张照片"
-                aria-label="删除照片"
-                @click.stop="removeImage(img)"
+              <!-- 博主操作：设为首页封面（星标常亮表示当前封面）/ 删除（内置图不可删） -->
+              <div
+                v-if="auth.isSuperuser"
+                class="absolute top-2 right-2 flex gap-1.5 transition-opacity"
+                :class="isCover(img) ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
               >
-                <Loader2 v-if="removing === img.file" :size="14" class="animate-spin" />
-                <Trash2 v-else :size="14" />
-              </button>
+                <button
+                  type="button"
+                  class="flex h-7 w-7 items-center justify-center rounded-full bg-black/50 text-white transition-colors hover:bg-black/70"
+                  :disabled="settingCover !== ''"
+                  :title="isCover(img) ? '当前首页封面' : '设为首页封面'"
+                  :aria-label="isCover(img) ? '当前首页封面' : '设为首页封面'"
+                  @click.stop="makeCover(img)"
+                >
+                  <Loader2 v-if="settingCover === img.url" :size="14" class="animate-spin" />
+                  <Star
+                    v-else
+                    :size="14"
+                    :class="isCover(img) ? 'fill-amber-400 text-amber-400' : ''"
+                  />
+                </button>
+                <button
+                  v-if="img.file"
+                  type="button"
+                  class="flex h-7 w-7 items-center justify-center rounded-full bg-black/50 text-white transition-colors hover:bg-black/70"
+                  :disabled="removing !== null"
+                  title="删除这张照片"
+                  aria-label="删除照片"
+                  @click.stop="removeImage(img)"
+                >
+                  <Loader2 v-if="removing === img.file" :size="14" class="animate-spin" />
+                  <Trash2 v-else :size="14" />
+                </button>
+              </div>
             </figure>
           </div>
           <p v-else class="text-secondary py-16 text-center text-sm">

@@ -326,3 +326,28 @@ class AboutContent(models.Model):
         """读取单例（不存在时创建空记录）"""
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
+
+
+class ArtCover(models.Model):
+    """首页美术图封面（单例，固定 pk=1）
+
+    - image_url 存照片墙图片的访问地址：内置图 /images/art/... 或上传图 /media/art/...；
+    - 首页 art 卡片优先展示该值，为空时前端回退到 site-content 的 currentArtImageId；
+    - 被设为封面的上传图删除时自动清空，避免首页展示裂图。
+    """
+
+    image_url = models.CharField("图片地址", max_length=500, blank=True, default="")
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        verbose_name = "首页美术图封面"
+        verbose_name_plural = verbose_name
+
+    def __str__(self) -> str:
+        return self.image_url or "（未设置）"
+
+    @classmethod
+    def load(cls) -> "ArtCover":
+        """读取单例（不存在时创建空记录）"""
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj

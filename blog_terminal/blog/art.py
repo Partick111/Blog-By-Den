@@ -13,13 +13,14 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from django.conf import settings
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .models import ArtCover
 from .music import _safe_upload_name, _unique_name
 from .views import _require_superuser
 
@@ -38,6 +39,18 @@ def art_url(name: str) -> str:
 
 def _valid_name(name: str) -> bool:
     return bool(name) and os.path.splitext(name)[1].lower() in IMAGE_EXTS
+
+
+def _valid_cover_url(url: str) -> bool:
+    """校验首页封面地址：仅允许本站内置图（/images/art/）或上传图（/media/art/）"""
+    if url.startswith("/images/art/"):
+        name = url[len("/images/art/"):]
+        return _valid_name(name) and name == os.path.basename(name)
+    media_prefix = f"{settings.MEDIA_URL.rstrip('/')}/{settings.ART_DIR}/"
+    if url.startswith(media_prefix):
+        name = unquote(url[len(media_prefix):])
+        return _valid_name(name) and name == os.path.basename(name) and (art_root() / name).is_file()
+    return False
 
 
 def build_art_list() -> list[dict]:
@@ -121,4 +134,40 @@ class ArtDeleteView(APIView):
             target.unlink()
         except OSError as exc:
             return Response({"detail": f"删除失败：{exc}"}, status=500)
+
+        # 被删的若是当前首页封面，一并清空，避免首页展示裂图
+        cover = ArtCover.objects.first()
+        if cover and cover.image_url == art_url(name):
+            cover.image_url = ""
+            cover.save(update_fields=["image_url", "updated_at"])
         return Response({"ok": True, "file": name})
+
+
+class ArtCoverView(APIView):
+    """GET /api/art/cover/ — 当前首页封面（公开）；PUT — 设置封面（仅博主，字段 url）。
+
+    PUT 传空串表示清除封面（前端回退到内置默认封面）。
+    """
+
+    def get_permissions(self):
+        # 读取公开（首页封面所有人可见）；设置需登录（并在视图内二次校验博主身份）
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    def get(self, request):
+        return Response({"url": ArtCover.load().image_url})
+
+    def put(self, request):
+        denied = _require_superuser(request)
+        if denied:
+            return denied
+
+        url = str(request.data.get("url") or "").strip()
+        if url and not _valid_cover_url(url):
+            return Response({"detail": "封面地址不合法（仅支持照片墙内的图片）"}, status=400)
+
+        cover = ArtCover.load()
+        cover.image_url = url
+        cover.save(update_fields=["image_url", "updated_at"])
+        return Response({"ok": True, "url": url})

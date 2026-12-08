@@ -16,11 +16,13 @@ import ArtWallModal from '@/components/ArtWallModal.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useSize } from '@/composables/useSize'
 import { useConfigStore } from '@/stores/config'
+import { useArtStore } from '@/stores/art'
 import { CARD_SPACING } from '@/consts'
 
 const center = useCenter()
 const { maxSM } = useSize()
 const config = useConfigStore()
+const artStore = useArtStore()
 const cs = computed(() => config.cardStyles)
 const site = computed(() => config.siteContent)
 
@@ -38,7 +40,10 @@ const artStyle = computed(() => ({
 }))
 
 /* ---- 美术图（art-card） ---- */
+/* 优先展示博主在照片墙设置的首页封面（/api/art/cover/），
+   未设置时回退 site-content 的 currentArtImageId 内置配置 */
 const artUrl = computed(() => {
+  if (artStore.coverUrl) return artStore.coverUrl
   const images = site.value.artImages ?? []
   const current = images.find(i => i.id === site.value.currentArtImageId)
   return current?.url || images[0]?.url || '/images/art/cat.svg'
