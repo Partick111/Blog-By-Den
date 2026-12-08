@@ -189,6 +189,9 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = "static/"
+# 生产部署 collectstatic 输出目录（Nginx alias 指向它，见 deploy/nginx.conf.example）；
+# 开发期 runserver 自动服务 app 内静态文件，不依赖该目录。.gitignore 已忽略 staticfiles/
+STATIC_ROOT = BASE_DIR / "staticfiles"
 
 # ===== 媒体文件（音乐上传等用户内容）=====
 # 文件落在 MEDIA_ROOT/<MUSIC_DIR>/，URL 为 /media/music/<file>：
