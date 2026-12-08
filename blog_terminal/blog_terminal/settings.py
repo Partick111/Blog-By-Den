@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
+import os
 from datetime import timedelta
 from pathlib import Path
 
@@ -24,6 +25,13 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 env = environ.Env()
 if (BASE_DIR / ".env").exists():
     env.read_env(BASE_DIR / ".env")
+
+# ===== Milvus URI 提前读取 =====
+# pymilvus 3.x 在模块导入时会读取环境变量 MILVUS_URI 并按 http(s):// 格式解析，
+# Milvus Lite 的本地 .db 文件路径会直接抛 ConnectionConfigException。
+# 这里在 read_env 之后先取值为 settings 变量，再从 os.environ 移除，两不耽误。
+MILVUS_URI = env("MILVUS_URI", default="http://127.0.0.1:19530")
+os.environ.pop("MILVUS_URI", None)
 
 
 # Quick-start development settings - unsuitable for production
@@ -238,8 +246,8 @@ CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
 CORS_ALLOW_CREDENTIALS = True
 
 # ===== AI（RAG 知识库：LangChain + LangGraph + Milvus） =====
-# Milvus 向量库连接：database 名 blogRAG、collection 名 blog_chunks
-MILVUS_URI = env("MILVUS_URI", default="http://127.0.0.1:19530")
+# Milvus 连接 URI 已在文件顶部读取（见 pymilvus 环境变量注释），
+# database 名 blogRAG、collection 名 blog_chunks
 MILVUS_DB_NAME = env("MILVUS_DB_NAME", default="blogRAG")
 AI_RAG_COLLECTION = env("AI_RAG_COLLECTION", default="blog_chunks")
 # 混合检索相关性阈值（向量 COSINE 相似度）：低于该值视为「博客没有相应内容」，转入联网搜索
