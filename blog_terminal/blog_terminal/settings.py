@@ -203,10 +203,13 @@ STATIC_URL = "static/"
 # 开发期 runserver 自动服务 app 内静态文件，不依赖该目录。.gitignore 已忽略 staticfiles/
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
-# ===== 媒体文件（音乐上传等用户内容）=====
-# 文件落在 MEDIA_ROOT/<MUSIC_DIR>/，URL 为 /media/music/<file>：
+# ===== 媒体文件（上传资产按用途分目录，统一在 MEDIA_ROOT 下）=====
+# 目录规划：music/ 音乐 · art/ 照片墙 · life/ 生活记录配图 · blogs/ 编辑器插图（文章正文 / 关于页）
+# 文件落在 MEDIA_ROOT/<子目录>/，URL 为 /media/<子目录>/<file>：
 # - 开发：DEBUG=True 时由 Django 直接 serve（见 blog_terminal/urls.py），Vite dev 代理 /media 转发到这里
 # - 生产：Nginx alias 提供（见 deploy/nginx.conf.example），daphne 不处理静态文件
+# 注意：内置静态图（public/images/ 随前端构建部署）与上传资产（media/，运行时产生）分开管理；
+#       已上传图片 URL 已存入数据库（生活记录 images / 文章 content / 首页封面），不要随意改目录名。
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 # 音乐子目录名与单文件上传上限（MB）
@@ -218,6 +221,9 @@ ART_UPLOAD_MAX_MB = env.int("ART_UPLOAD_MAX_MB", default=10)
 # 生活记录配图子目录名与单文件上传上限（MB），文件落在 MEDIA_ROOT/<LIFE_DIR>/
 LIFE_DIR = env("LIFE_DIR", default="life")
 LIFE_UPLOAD_MAX_MB = env.int("LIFE_UPLOAD_MAX_MB", default=10)
+# 编辑器插图子目录名与单文件上传上限（MB）：文章正文 / 关于页 TinyMCE 粘贴、拖拽、本地选图
+BLOGS_DIR = env("BLOGS_DIR", default="blogs")
+BLOGS_UPLOAD_MAX_MB = env.int("BLOGS_UPLOAD_MAX_MB", default=10)
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

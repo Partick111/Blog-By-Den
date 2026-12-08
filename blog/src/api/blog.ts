@@ -11,7 +11,8 @@
  * 内容只来自后端：接口失败（网络异常 / 404 / 403）如实抛错，不做本地降级，
  * 避免掩盖权限或数据问题；页面由调用方展示错误态。
  */
-import { request } from './client'
+import { API_BASE, request } from './client'
+import { readStoredToken } from '@/utils/auth-storage'
 import { renderMarkdown, enhanceHtmlContent } from '@/utils/markdown'
 import type { BlogIndexItem, BlogPost, BlogConfig, Category } from '@/types/blog'
 
@@ -88,6 +89,48 @@ export function deleteArticle(slug: string) {
     method: 'DELETE',
     timeout: 20000
   })
+}
+
+/** 图片 MIME → 扩展名（粘贴的剪贴板图片可能没有可用文件名） */
+function imageExtFromMime(mime: string): string {
+  const map: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+    'image/gif': 'gif'
+  }
+  return map[mime] ?? 'png'
+}
+
+/**
+ * 上传编辑器插图（文章正文 / 关于页，multipart + JWT，仅博主）；
+ * 成功返回图片 URL（/media/blogs/...，根相对路径，换域名不坏图），
+ * 由 TinyMCE 的 images_upload_handler 在粘贴 / 拖拽 / 本地选图时自动调用，
+ * 避免图片被转成 base64 内嵌进正文、撑大数据库。
+ * file 收 Blob（TinyMCE 给的是 Blob）；filename 缺扩展名时按 MIME 兜底。
+ */
+export async function uploadArticleImage(file: Blob, filename?: string): Promise<string> {
+  const form = new FormData()
+  const hasExt = !!filename && /\.(jpe?g|png|webp|gif)$/i.test(filename)
+  form.append('file', file, hasExt ? filename : `image.${imageExtFromMime(file.type)}`)
+  const token = readStoredToken()
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}/blogs/upload/`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form
+    })
+  } catch {
+    throw new Error('后端不可达，请确认服务已启动')
+  }
+  const data = (await res.json().catch(() => null)) as {
+    ok?: boolean
+    detail?: string
+    image?: { url?: string }
+  } | null
+  if (res.ok && data?.ok && data.image?.url) return data.image.url
+  throw new Error(data?.detail ?? `HTTP ${res.status}`)
 }
 
 /* ============ 对外统一接口 ============ */

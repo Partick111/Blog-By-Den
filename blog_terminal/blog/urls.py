@@ -15,7 +15,7 @@ from .content import (
 )
 from .music import MusicDeleteView, MusicListView, MusicUploadView
 from .art import ArtCoverView, ArtDeleteView, ArtListView, ArtUploadView
-from .life_media import LifeImageUploadView
+from .uploads import BlogImageUploadView, LifeImageUploadView
 
 urlpatterns = [
     # 认证
@@ -23,8 +23,9 @@ urlpatterns = [
     path("auth/login/", views.LoginView.as_view(), name="auth-login"),
     path("auth/me/", views.MeView.as_view(), name="auth-me"),
     path("auth/logout/", views.LogoutView.as_view(), name="auth-logout"),
-    # 文章（内容入库：列表 / 检索 / 详情 / 发布 / 编辑 / 删除）
+    # 文章（内容入库：列表 / 检索 / 详情 / 发布 / 编辑 / 删除）——upload 必须在 <slug> 之前匹配
     path("blogs/", views.ArticleListCreateView.as_view(), name="article-list"),
+    path("blogs/upload/", BlogImageUploadView.as_view(), name="blog-image-upload"),
     path("blogs/<str:slug>/", views.ArticleDetailView.as_view(), name="article-detail"),
     # 文章统计（浏览量 / 点赞）
     path("articles/stats/", views.ArticleStatsBatchView.as_view(), name="article-stats-batch"),
