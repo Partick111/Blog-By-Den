@@ -3,6 +3,16 @@
 from django.urls import path
 
 from . import views
+from .content import (
+    AboutView,
+    CategoryListView,
+    LifeRecordDetailView,
+    LifeRecordListView,
+    ProjectDetailView,
+    ProjectListView,
+    ShareLinkDetailView,
+    ShareLinkListView,
+)
 from .music import MusicDeleteView, MusicListView, MusicUploadView
 
 urlpatterns = [
@@ -23,6 +33,16 @@ urlpatterns = [
     path("music/", MusicListView.as_view(), name="music-list"),
     path("music/upload/", MusicUploadView.as_view(), name="music-upload"),
     path("music/<str:filename>/", MusicDeleteView.as_view(), name="music-delete"),
+    # 站点内容（读公开、写仅博主）：我的项目 / 生活记录 / 分享链接 / 关于页
+    path("projects/", ProjectListView.as_view(), name="project-list"),
+    path("projects/<int:pk>/", ProjectDetailView.as_view(), name="project-detail"),
+    path("life/", LifeRecordListView.as_view(), name="life-list"),
+    path("life/<int:pk>/", LifeRecordDetailView.as_view(), name="life-detail"),
+    path("share/", ShareLinkListView.as_view(), name="share-list"),
+    path("share/<int:pk>/", ShareLinkDetailView.as_view(), name="share-detail"),
+    path("about/", AboutView.as_view(), name="about"),
+    # 文章分类清单（列表页分块 / 发布弹窗下拉共用）
+    path("categories/", CategoryListView.as_view(), name="categories"),
     # AI（RAG 问答 + 模型配置 + 知识库管理 + 会话历史）
     path("ai/chat/", views.AIChatView.as_view(), name="ai-chat"),
     path("ai/threads/", views.ChatThreadListView.as_view(), name="ai-threads"),

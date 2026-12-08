@@ -21,10 +21,11 @@ const y = computed(
     center.y + (hi.value.height ?? 0) / 2 + CARD_SPACING + (social.value.height ?? 0) + CARD_SPACING
 )
 
-/** 随机推荐：从分享链接合并列表（默认 + 博主添加，剔除已删除）中随机取一条 */
+/** 随机推荐：从服务端分享链接列表拉取后随机取一条（加载失败则不展示，不阻断首页） */
 const store = useShareLinksStore()
 const randomItem = ref<ShareLink | null>(null)
-onMounted(() => {
+onMounted(async () => {
+  await store.load()
   const links = store.links
   if (!links.length) return
   randomItem.value = links[Math.floor(Math.random() * links.length)] ?? null

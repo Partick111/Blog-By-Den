@@ -121,15 +121,15 @@ blog/
 │   ├── main.ts                   # 应用入口：Pinia、Router、主题变量与日夜主题初始化
 │   ├── App.vue                   # 根组件：AppLayout + 路由过渡动画
 │   ├── consts.ts                 # 全局常量（卡片间距、动画延迟、localStorage 前缀）
-│   ├── api/                      # 数据访问层（文章 CRUD blog.ts、统计 stats.ts、AI 助手 ai.ts、axios 封装 client.ts）
+│   ├── api/                      # 数据访问层（文章 CRUD blog.ts、站点内容 content.ts、统计 stats.ts、AI 助手 ai.ts、axios 封装 client.ts）
 │   ├── components/               # 通用组件（AI 入口、音乐歌单、弹窗等）+ cards/ 首页卡片 + icons/
 │   ├── composables/              # useCenter / useSize 响应式视口封装、useAiChat（AI 流式对话 + 会话管理）
-│   ├── config/                   # site-content.json 站点配置、card-styles.json 卡片布局、ai-models.ts 模型预设、mock-share / mock-projects / mock-life 数据
+│   ├── config/                   # site-content.json 站点配置、card-styles.json 卡片布局、ai-models.ts 模型预设
 │   ├── layout/AppLayout.vue      # 全站布局：背景、导航卡、日夜切换、音乐入口、回到顶部
 │   ├── router/index.ts           # 路由表与标题设置
 │   ├── stores/                   # Pinia stores（config / theme / size / center / auth / read-articles / music / share-links / life-records / projects）
 │   ├── styles/                   # globals.css 全局样式、article.css 正文排版、theme.css 主题
-│   ├── types/blog.ts             # 全站 TS 类型定义
+│   ├── types/                    # blog.ts 文章类型、content.ts 站点内容类型（项目 / 生活 / 分享 / 关于）
 │   ├── utils/                    # markdown 渲染、主题注入、认证存储/事件、Tinymce 配置、cn、噪点背景
 │   └── views/                    # 页面：HomeView / BlogListView / BlogDetailView / BlogEditView / AboutView / ProjectListView / LifeView / ShareView
 └── dist/                         # 构建产物（可重新生成，不参与交接）
@@ -139,7 +139,8 @@ blog/
 
 | 路径 | 说明 |
 | --- | --- |
-| `src/api/blog.ts` | 文章数据接口（服务端 Article 表为唯一数据源）：列表 / 详情 / 发布 / 编辑 / 删除、分类与关于页；接口失败如实抛错，不做本地降级 |
+| `src/api/blog.ts` | 文章数据接口（服务端 Article 表为唯一数据源）：列表 / 详情 / 发布 / 编辑 / 删除、分类；接口失败如实抛错，不做本地降级 |
+| `src/api/content.ts` | 站点内容接口（服务端为唯一数据源）：我的项目 / 生活记录 / 分享链接 / 关于页；读接口游客可用、写接口仅博主，失败抛错（文案取后端 detail），不做本地降级 |
 | `src/api/stats.ts` | 文章统计接口（Django 后端）：单篇统计 / 浏览量 +1 / 点赞（一人一赞）/ 列表批量统计 |
 | `src/api/client.ts` | axios 实例封装：`baseURL` 与超时、JWT 注入（请求拦截器）、401 自动登出与弹窗引导（响应拦截器） |
 | `src/config/site-content.json` | 站点文案、主题色、背景色、美术图、社交按钮、备案信息等 |
@@ -149,10 +150,9 @@ blog/
 | `src/stores/` | 主题、视口、站点配置、登录态、已读记录等状态 |
 | `src/stores/auth.ts` | 登录态（Pinia + localStorage）：真实后端认证、启动时 token 预检与 `/auth/me` 校验（同步 `is_superuser` 博主身份）、401 同步登出 |
 | `src/stores/music.ts` | 全局音乐播放器：歌单来自后端 `GET /api/music/`（音频存 `MEDIA_ROOT/music/`，后端解析 ID3）、博主上传（`POST /api/music/upload/`，后端鉴权）、audio 单例、单曲循环 / 列表循环、进度与错误提示（左下角入口 / 歌单弹窗 / 首页音乐卡共享） |
-| `src/stores/share-links.ts` | 推荐分享链接：默认数据 + 博主添加/删除（localStorage 持久化），首页随机推荐卡与分享页共用 |
-| `src/stores/life-records.ts` | 生活记录：默认数据 + 博主新增/编辑（覆盖）/删除（隐藏），localStorage 持久化，时间线页与编辑弹窗共用 |
-| `src/stores/projects.ts` | 我的项目：默认数据 + 博主新增/编辑（覆盖）/删除（隐藏），localStorage 持久化，项目页与编辑弹窗共用 |
-| `src/config/mock-projects.ts`、`mock-life.ts` | 我的项目 / 生活记录页面默认数据（博主增删改经 projects / life-records store 本地持久化） |
+| `src/stores/share-links.ts` | 推荐分享链接（服务端存储）：`GET/POST/DELETE /api/share/`，新增追加末尾；首页随机推荐卡与分享页共用；加载失败记录 loadError 供页面重试 |
+| `src/stores/life-records.ts` | 生活记录（服务端存储）：`GET/POST/PUT/DELETE /api/life/`，按日期倒序、同日新建在前；时间线页与编辑弹窗共用 |
+| `src/stores/projects.ts` | 我的项目（服务端存储）：`GET/POST/PUT/DELETE /api/projects/`，新增排最前；项目页与编辑弹窗共用 |
 | `src/styles/globals.css` | Tailwind 引入、CSS 变量、`.card` 等公共类、`html.night` 夜间样式 |
 
 ---
@@ -170,8 +170,16 @@ blog/
 | 发布文章 | `POST /blogs/` | 仅博主；slug 由后端按标题生成并自动去重，摘要缺省时由正文生成 |
 | 编辑文章 | `PUT /blogs/<slug>/` | 仅博主；全量提交 title / category / content，slug 不变 |
 | 删除文章 | `DELETE /blogs/<slug>/` | 仅博主；物理删除，并级联清理同 slug 的统计与点赞记录 |
-| 分类列表 | `GET /categories/` | 发布 / 编辑表单下拉 |
-| 关于页 | `GET /about/list.json` | 关于页默认内容（博主编辑覆盖仍存 localStorage，见第 7 节） |
+| 分类列表 | `GET /categories/` | 游客；返回固定分类清单（fullstack / videoclip / ai），发布 / 编辑表单下拉用 |
+
+**站点内容接口（我的项目 / 生活记录 / 分享链接 / 关于页，`src/api/content.ts`）**
+
+| 用途 | 请求 | 权限 / 说明 |
+| --- | --- | --- |
+| 我的项目 | `GET/POST /projects/` | 读游客；写仅博主。新增自动置顶（sort_order 取当前最小值 -10），`PUT/DELETE /projects/{id}/` |
+| 生活记录 | `GET/POST /life/` | 读游客；写仅博主。列表按日期倒序、同日新建在前，`PUT/DELETE /life/{id}/` |
+| 分享链接 | `GET/POST /share/` | 读游客；写仅博主。新增追加末尾，`DELETE /share/{id}/` |
+| 关于页 | `GET/PUT /about/` | 读游客；写仅博主。单例 `{ title, html }`（富文本），正文纯文本非空校验 |
 
 接口失败（网络异常 / 404 / 403）如实抛错，页面展示错误态，不做本地降级——避免掩盖权限或数据问题。
 
@@ -311,7 +319,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 **首页卡片**
 
-- 美术图卡（点击新窗口打开原图）、问候卡、实时时钟卡、日历卡、音乐卡（播放/暂停控制，与左下角歌单入口共享同一播放器）、最新文章卡（取列表首条）、社交按钮卡、分享卡（从分享链接合并列表随机取一条）、备案卡、写文章入口按钮。
+- 美术图卡（点击新窗口打开原图）、问候卡、实时时钟卡、日历卡、音乐卡（播放/暂停控制，与左下角歌单入口共享同一播放器）、最新文章卡（取列表首条）、社交按钮卡、分享卡（从分享链接列表随机取一条）、备案卡、写文章入口按钮。
 - 卡片尺寸、偏移与入场顺序由 `src/config/card-styles.json` 统一配置，桌面端以视口中心为锚点绝对定位（`useCenter` + `HomeDraggableLayer`），并按 `order` 依次播放入场动画。
 - 右下角常驻 AI 聊天入口（猫咪动图按钮）；左下角常驻音乐入口按钮（打开歌单弹窗，播放中图标高亮）。
 
@@ -319,13 +327,13 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 - 列表页：关键词搜索（后端数据库检索标题 / 摘要 / slug，点击按钮或回车触发），按分类分为全栈、视频剪辑、AI 三块展示，各块篇数实时统计，内容区固定高度内部滚动；已读文章有标记（`stores/read-articles.ts` 持久化已读 slug 列表）；每篇文章行显示浏览量 / 点赞数（后端统计接口，见 5.4 节）。
 - 详情页：Markdown 渲染（代码高亮 + 代码块复制按钮、KaTeX 公式、标题锚点）、目录 TOC 侧栏（移动端底部目录入口）、封面与摘要展示、点赞按钮（计数来自后端，登录后一人一赞；未登录点击弹登录窗，登录成功后自动完成本次点赞）；进入页面浏览量自动 +1，文章卡片最下方展示浏览量 / 点赞数统计行；博主操作区（仅 `is_superuser` 可见）：“编辑本页内容”（进入编辑页）与“删除文章”（二次确认后删除并回列表，同时静默清理 AI 知识库中该文章的向量），游客与普通读者不渲染该区域。
-- 关于页：分组卡片展示（数据源）或富文本卡片展示（博主编辑后）；博主本地编辑模式使用 TinyMCE 富文本（标题 + 正文，保存到 localStorage 并即时生效，旧版简本文数据自动迁移）；「编辑本页内容」入口位于页面内容下方、仅博主（`is_superuser`）可见，与正文以分隔线区隔。
+- 关于页：正文为服务端单例富文本（`GET /api/about/`，DOMPurify 清洗后渲染）；博主编辑模式使用 TinyMCE（标题 + 正文，经 `PUT /api/about/` 保存到后端数据库并即时生效，正文纯文本非空前端 / 后端双重校验）；「编辑本页内容」入口位于页面内容下方、仅博主（`is_superuser`）可见，与正文以分隔线区隔；加载失败展示错误与重试。
 
 **内容页与音乐**
 
-- 我的项目页 `/projects`：项目卡片列表（名称 / 描述 / 技术栈标签 / 可选访问链接）；博主可添加项目（弹窗：名称 / 链接（自动补 https://）/ 标签（逗号分隔）/ 描述）、编辑与删除（内联二次确认），增改存 localStorage（`stores/projects.ts`），新增项目展示在列表最前。
-- 生活记录页 `/life`：时间线布局（左侧日期 + 节点圆点 + 右侧卡片，支持心情 emoji 与配图；移动端日期移至卡片内）；博主可添加动态、编辑每条记录与删除（内联二次确认），增改存 localStorage（`stores/life-records.ts`）。
-- 推荐分享页 `/share`：分享链接列表（标题与「访问」按钮均可点击跳转新窗口）；博主可添加链接（弹窗表单，自动补全 https://）与删除链接（内联二次确认），添加内容存 localStorage，删除默认链接记入隐藏列表；首页随机推荐卡从同一数据源取数。
+- 我的项目页 `/projects`：项目卡片列表（名称 / 描述 / 技术栈标签 / 可选访问链接）；数据来自 `GET /api/projects/`；博主可添加项目（弹窗：名称 / 链接（自动补 https://）/ 标签（逗号分隔）/ 描述）、编辑与删除（内联二次确认），写操作仅博主（后端校验），新增项目展示在列表最前；加载失败展示错误与重试。
+- 生活记录页 `/life`：时间线布局（左侧日期 + 节点圆点 + 右侧卡片，支持心情 emoji 与配图；移动端日期移至卡片内）；数据来自 `GET /api/life/`（日期倒序、同日新建在前）；博主可添加动态、编辑每条记录与删除（内联二次确认），写操作仅博主（后端校验）；加载失败展示错误与重试。
+- 推荐分享页 `/share`：分享链接列表（标题与「访问」按钮均可点击跳转新窗口）；数据来自 `GET /api/share/`；博主可添加链接（弹窗表单，自动补全 https://）与删除链接（内联二次确认），写操作仅博主（后端校验）；首页随机推荐卡从同一数据源取数；加载失败展示错误与重试。
 - 音乐播放器：左下角入口按钮打开歌单弹窗，点击歌单行切歌；支持上一曲 / 下一曲 / 播放暂停与单曲循环（Repeat1）/ 列表循环（Repeat）切换，可点击进度条跳转；播放状态由 `stores/music.ts` 全局管理，切换页面不中断；歌单来自后端 `GET /api/music/`（扫描 `MEDIA_ROOT/music/`，歌名 / 作者优先解析 ID3、无标签时按「作者 - 歌名」文件名解析），博主可在歌单弹窗点右上角 + 上传本地音频（`POST /api/music/upload/`，后端校验权限），上传成功后歌单自动刷新；文件缺失时弹窗内提示。
 
 **内容发布**
@@ -385,15 +393,12 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 **Q8：本项目在 localStorage 中使用了哪些键？**
 
+站点内容（我的项目 / 生活记录 / 分享链接 / 关于页）已全部服务端化，仅以下键保留在 localStorage：
+
 | 键 | 用途 |
 | --- | --- |
 | `yysuni_night_mode` | 日夜主题偏好（`1` 为夜间） |
 | `yysuni_blog_read_articles` | 已读文章 slug 列表 |
-| `yysuni_about_edit` | 关于页本地编辑内容（`{ title, html }` 富文本结构，旧简本文结构载入时自动迁移） |
-| `yysuni_share_links` | 推荐分享页博主添加的链接 |
-| `yysuni_share_removed` | 被删除的默认分享链接 url 列表 |
-| `yysuni_life_added` / `yysuni_life_overrides` / `yysuni_life_removed` | 生活记录：博主新增的动态 / 对默认记录的编辑覆盖（id → 记录）/ 被删除的默认记录 id 列表 |
-| `yysuni_projects_added` / `yysuni_projects_overrides` / `yysuni_projects_removed` | 我的项目：博主新增项目 / 编辑覆盖（id → 项目）/ 被删除的默认项目 id 列表 |
 | `blog-auth-user` | 当前登录用户（用户名、JWT token/refresh、登录时间），后端认证凭据 |
 | `yysuni_blog_` | 前两处前缀常量（`BLOG_SLUG_KEY`），非独立键 |
 
@@ -405,7 +410,6 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 ## 9. 已知限制
 
-- 关于页编辑、推荐分享、生活记录、我的项目仍为前端 localStorage 实现（仅当前浏览器生效、跨设备不同步）；后端已具备认证与文章 CRUD，可按同样模式逐步服务端化。
 - 存量文章需由博主在「AI 设置 → 重建知识库」做一次全量收录（嵌入模型已固定），此后发布 / 编辑 / 删除会自动同步向量库。
 - 项目未配置自动化测试与 CI（前端无单测、后端 `tests.py` 为空），回归依赖手工验证。
 - 生产部署需手工执行构建与 Nginx / ASGI 配置（详见根目录 README 的 FAQ Q8）；音乐上传仅做扩展名与大小校验，建议同时在 Nginx 层限制请求体大小。

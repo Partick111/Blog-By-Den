@@ -4,7 +4,7 @@
  *
  * 由我的项目页 ProjectListView 的「添加项目」/ 每条项目的编辑按钮打开（仅博主可见入口）；
  * 字段：名称（必填）/ 描述（可选）/ 项目链接（可选，缺省协议自动补 https://）/ 标签（可选，逗号分隔）。
- * record 为空时新增，否则编辑现有项目；提交写入 projects store，成功后关闭并 emit('saved')。
+ * record 为空时新增，否则编辑现有项目；提交写入后端接口（仅博主），成功后关闭并 emit('saved')。
  * 交互与视觉：对齐 ShareLinkModal（Esc / 遮罩关闭、玻璃质感弹窗）。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -26,6 +26,8 @@ const url = ref('')
 /** 标签：逗号分隔（中英文逗号均可） */
 const tagsText = ref('')
 const error = ref('')
+/** 提交中：禁用保存按钮，避免重复请求 */
+const saving = ref(false)
 
 function close() {
   visible.value = false
@@ -37,7 +39,7 @@ function normalizeUrl(input: string): string {
   return /^https?:\/\//i.test(t) ? t : `https://${t}`
 }
 
-function submit() {
+async function submit() {
   error.value = ''
   const finalName = name.value.trim()
   if (!finalName) {
@@ -75,12 +77,15 @@ function submit() {
     url: finalUrl
   }
 
-  const ok = props.record
-    ? store.updateProject({ id: props.record.id, ...payload })
-    : store.addProject(payload)
-  if (!ok) {
-    error.value = '保存失败（本地存储不可用或容量已满）'
+  saving.value = true
+  try {
+    if (props.record) await store.saveProject(props.record.id, payload)
+    else await store.addProject(payload)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '保存失败，请稍后重试'
     return
+  } finally {
+    saving.value = false
   }
   visible.value = false
   emit('saved')
@@ -221,10 +226,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </button>
             <button
               type="button"
-              class="brand-btn rounded-xl px-5 py-2 text-sm text-white"
+              class="brand-btn rounded-xl px-5 py-2 text-sm text-white disabled:cursor-not-allowed disabled:opacity-60"
+              :disabled="saving"
               @click="submit"
             >
-              {{ isEdit ? '保存修改' : '添加' }}
+              {{ saving ? '保存中…' : isEdit ? '保存修改' : '添加' }}
             </button>
           </footer>
         </section>

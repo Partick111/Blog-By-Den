@@ -1,6 +1,13 @@
 from django.contrib import admin
 
-from .models import ArticleLike, ArticleStats
+from .models import (
+    AboutContent,
+    ArticleLike,
+    ArticleStats,
+    LifeRecord,
+    Project,
+    ShareLink,
+)
 
 
 @admin.register(ArticleStats)
@@ -19,3 +26,41 @@ class ArticleLikeAdmin(admin.ModelAdmin):
     list_display = ("user", "slug", "created_at")
     list_filter = ("user",)
     search_fields = ("slug", "user__username")
+
+
+@admin.register(Project)
+class ProjectAdmin(admin.ModelAdmin):
+    """我的项目（sort_order 越小越靠前）"""
+
+    list_display = ("name", "url", "sort_order", "created_at")
+    search_fields = ("name", "description")
+    ordering = ("sort_order", "id")
+
+
+@admin.register(LifeRecord)
+class LifeRecordAdmin(admin.ModelAdmin):
+    """生活记录（按日期倒序）"""
+
+    list_display = ("date", "title", "mood", "created_at")
+    search_fields = ("title", "content")
+    ordering = ("-date", "-id")
+
+
+@admin.register(ShareLink)
+class ShareLinkAdmin(admin.ModelAdmin):
+    """推荐分享链接"""
+
+    list_display = ("name", "url", "sort_order", "created_at")
+    search_fields = ("name", "url", "description")
+    ordering = ("sort_order", "id")
+
+
+@admin.register(AboutContent)
+class AboutContentAdmin(admin.ModelAdmin):
+    """关于页内容（单例）"""
+
+    list_display = ("title", "updated_at")
+
+    def has_add_permission(self, request):
+        # 单例：已有记录时隐藏新增入口
+        return not AboutContent.objects.exists()

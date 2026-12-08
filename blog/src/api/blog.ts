@@ -13,7 +13,7 @@
  */
 import { request } from './client'
 import { renderMarkdown, enhanceHtmlContent } from '@/utils/markdown'
-import type { BlogIndexItem, BlogPost, BlogConfig, Category, About } from '@/types/blog'
+import type { BlogIndexItem, BlogPost, BlogConfig, Category } from '@/types/blog'
 
 /** 详情接口响应（config 与前端 BlogConfig 对齐） */
 interface ArticlePayload {
@@ -105,9 +105,4 @@ export function getBlogDetail(slug: string): Promise<BlogPost> {
 /** 分类列表（发布 / 编辑表单下拉用） */
 export function getCategories(): Promise<Category[]> {
   return request<Category[]>({ url: '/categories/', method: 'GET' })
-}
-
-/** 关于页数据（服务端 about 接口） */
-export function getAbout(): Promise<About> {
-  return request<About>({ url: '/about/list.json', method: 'GET' })
 }

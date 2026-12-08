@@ -3,11 +3,11 @@
  * LifeView.vue —— 「生活记录」页面
  *
  * 时间线形式展示生活点滴：左侧日期列 + 节点圆点 + 右侧内容卡片。
- * 数据来自 life-records store（默认 mock-life + 博主新增/编辑，localStorage 持久化）；
+ * 数据来自后端接口 GET /api/life/（由 life-records store 管理，按日期倒序；加载失败展示错误与重试）；
  * 博主（超级管理员）可添加动态、编辑每条记录、删除（内联二次确认）；
  * 移动端隐藏日期列（日期移至卡片内）。
  */
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { Pencil, Plus, Trash2 } from 'lucide-vue-next'
 import LifeRecordModal from '@/components/LifeRecordModal.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -19,8 +19,8 @@ const store = useLifeRecordsStore()
 const showModal = ref(false)
 /** 编辑目标：null 表示新增 */
 const editing = ref<LifeRecord | null>(null)
-/** 正在确认删除的记录 id（内联二次确认） */
-const confirmingId = ref('')
+/** 正在确认删除的记录 id（内联二次确认；null 表示无） */
+const confirmingId = ref<number | null>(null)
 const deleteError = ref('')
 
 function openAdd() {
@@ -35,15 +35,20 @@ function openEdit(record: LifeRecord) {
 
 function toggleConfirm(record: LifeRecord) {
   deleteError.value = ''
-  confirmingId.value = confirmingId.value === record.id ? '' : record.id
+  confirmingId.value = confirmingId.value === record.id ? null : record.id
 }
 
-function doRemove(record: LifeRecord) {
-  if (!store.removeRecord(record)) {
-    deleteError.value = '删除失败（本地存储不可用）'
+async function doRemove(record: LifeRecord) {
+  deleteError.value = ''
+  try {
+    await store.removeRecord(record.id)
+  } catch (e) {
+    deleteError.value = e instanceof Error ? e.message : '删除失败，请稍后重试'
   }
-  confirmingId.value = ''
+  confirmingId.value = null
 }
+
+onMounted(() => void store.load())
 </script>
 
 <template>
@@ -69,6 +74,23 @@ function doRemove(record: LifeRecord) {
     </div>
 
     <p v-if="deleteError" class="w-full text-xs" style="color: #e5484d">{{ deleteError }}</p>
+
+    <!-- 数据加载：加载中 / 失败重试 -->
+    <div v-if="store.loading" class="card relative px-6 py-3 text-secondary text-sm">加载中…</div>
+    <div
+      v-else-if="store.loadError"
+      class="card relative flex flex-wrap items-center gap-3 px-6 py-3 text-sm"
+    >
+      <span style="color: #e5484d">{{ store.loadError }}</span>
+      <button
+        type="button"
+        class="text-secondary rounded-lg border px-3 py-1 text-xs transition-colors hover:text-brand"
+        :style="{ borderColor: 'var(--color-border)' }"
+        @click="store.load()"
+      >
+        重试
+      </button>
+    </div>
 
     <!-- 时间线：整列竖线 + 每条记录的节点圆点与内容卡片 -->
     <div class="relative flex w-full flex-col gap-6">
@@ -163,7 +185,7 @@ function doRemove(record: LifeRecord) {
               type="button"
               class="text-secondary rounded-lg border px-3 py-1 text-xs transition-colors hover:text-brand"
               :style="{ borderColor: 'var(--color-border)' }"
-              @click="confirmingId = ''"
+              @click="confirmingId = null"
             >
               取消
             </button>
@@ -171,8 +193,11 @@ function doRemove(record: LifeRecord) {
         </section>
       </article>
 
-      <!-- 空状态 -->
-      <div v-if="!store.items.length" class="card relative px-6 py-3 text-secondary text-sm">
+      <!-- 空状态（数据为空时兜底；加载中 / 失败不显示） -->
+      <div
+        v-if="!store.loading && !store.loadError && !store.items.length"
+        class="card relative px-6 py-3 text-secondary text-sm"
+      >
         暂无记录
       </div>
     </div>

@@ -1,41 +1,37 @@
 <script setup lang="ts">
+/**
+ * AboutView.vue —— 「关于」页面（服务端单例存储）
+ *
+ * 数据来自 GET /api/about/（{ title, html }），富文本正文由 TinyMCE 维护；
+ * 博主（超级管理员）可编辑标题与正文，保存经 PUT /api/about/ 持久化到后端数据库；
+ * 正文渲染前用 DOMPurify 二次清洗；加载失败展示错误与重试。
+ */
 import { computed, onMounted, ref } from 'vue'
 import Editor from '@tinymce/tinymce-vue'
 import { Save, SquarePen } from 'lucide-vue-next'
 import DOMPurify from 'dompurify'
 import BilibiliIcon from '@/components/icons/BilibiliIcon.vue'
 import LikeButton from '@/components/LikeButton.vue'
-import { getAbout } from '@/api/blog'
+import { contentErrorMessage, getAboutContent, updateAboutContent } from '@/api/content'
 import { useConfigStore } from '@/stores/config'
 import { useAuthStore } from '@/stores/auth'
 import { htmlToPlainText } from '@/utils/article-text'
 import { makeTinyMceInit } from '@/utils/tinymce'
-import type { About } from '@/types/blog'
-
-const STORAGE_KEY = 'yysuni_about_edit'
-
-/**
- * 本地编辑记录（富文本结构）：{ title, html }
- * 旧版为 { title, list } 分组简本文结构，载入时自动迁移为富文本
- */
-interface LocalAbout {
-  title?: string
-  html: string
-}
+import type { AboutContent } from '@/types/content'
 
 const config = useConfigStore()
 const auth = useAuthStore()
-const data = ref<About | null>(null)
+const data = ref<AboutContent | null>(null)
 const loading = ref(true)
+const loadError = ref('')
 
-/** 本地编辑记录（null 表示未编辑过，展示数据源分组卡片） */
-const localAbout = ref<LocalAbout | null>(null)
-
-/** 编辑态：编辑标记 + 标题 + 富文本正文 */
+/** 编辑态：标题 + 富文本正文 */
 const editing = ref(false)
 const editTitle = ref('')
 const editHtml = ref('')
 const editError = ref('')
+/** 保存中：禁用保存按钮，避免重复请求 */
+const saving = ref(false)
 
 /** TinyMCE 自托管配置：见 utils/tinymce.ts（与写文章弹窗 / 文章编辑页一致） */
 const init = makeTinyMceInit(320, '编辑关于页正文…')
@@ -43,71 +39,46 @@ const init = makeTinyMceInit(320, '编辑关于页正文…')
 const bilibiliUrl =
   (config.siteContent.socialButtons ?? []).find(b => b.type === 'bilibili')?.value || '#'
 
-function escapeHtml(input: string): string {
-  return input.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
+/** 展示标题 */
+const displayTitle = computed(() => data.value?.title || '关于')
 
-/** about 对象（数据源分组结构）-> 富文本 HTML（进入编辑器） */
-function aboutToHtml(about: About): string {
-  const parts: string[] = []
-  for (const group of about.list ?? []) {
-    if (group.title) parts.push(`<h2>${escapeHtml(group.title)}</h2>`)
-    if (group.list?.length) {
-      parts.push(`<ul>${group.list.map(line => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`)
-    }
-  }
-  return parts.join('\n')
-}
+/** 展示正文（DOMPurify 二次清洗后渲染） */
+const displayHtml = computed(() => DOMPurify.sanitize(data.value?.html ?? ''))
 
-/** 读取本地已保存内容；旧版分组结构自动迁移为富文本结构并写回 */
-function loadFromStorage(): LocalAbout | null {
+async function load() {
+  loading.value = true
+  loadError.value = ''
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<LocalAbout> & Partial<About>
-    if (!parsed || typeof parsed !== 'object') return null
-    if (typeof parsed.html === 'string') {
-      return { title: parsed.title, html: parsed.html }
-    }
-    const migrated: LocalAbout = {
-      title: parsed.title,
-      html: aboutToHtml({ title: parsed.title, list: parsed.list })
-    }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated))
-    return migrated
-  } catch {
-    return null
+    data.value = await getAboutContent()
+  } catch (e) {
+    loadError.value = contentErrorMessage(e, '加载关于页失败，请稍后重试')
+  } finally {
+    loading.value = false
   }
 }
-
-/** 展示标题：本地记录优先，其次数据源 */
-const displayTitle = computed(() => localAbout.value?.title || data.value?.title || '关于')
-
-/** 展示正文：本地富文本记录（DOMPurify 二次清洗后渲染） */
-const displayHtml = computed(() =>
-  localAbout.value ? DOMPurify.sanitize(localAbout.value.html) : ''
-)
 
 function startEdit() {
   editTitle.value = displayTitle.value
-  editHtml.value = localAbout.value?.html ?? (data.value ? aboutToHtml(data.value) : '')
+  editHtml.value = data.value?.html ?? ''
   editError.value = ''
   editing.value = true
 }
 
-function saveEdit() {
+async function saveEdit() {
   const title = editTitle.value.trim() || '关于'
   if (!htmlToPlainText(editHtml.value)) {
     editError.value = '正文不能为空'
     return
   }
+  saving.value = true
   try {
-    const next: LocalAbout = { title, html: editHtml.value }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-    localAbout.value = next
+    const saved = await updateAboutContent({ title, html: editHtml.value })
+    data.value = saved
     editing.value = false
-  } catch {
-    editError.value = '保存失败（本地存储不可用或容量已满）'
+  } catch (e) {
+    editError.value = e instanceof Error ? e.message : '保存失败，请稍后重试'
+  } finally {
+    saving.value = false
   }
 }
 
@@ -116,20 +87,7 @@ function cancelEdit() {
   editError.value = ''
 }
 
-onMounted(async () => {
-  localAbout.value = loadFromStorage()
-  if (localAbout.value) {
-    loading.value = false
-    return
-  }
-  try {
-    data.value = await getAbout()
-  } catch {
-    data.value = null
-  } finally {
-    loading.value = false
-  }
-})
+onMounted(() => void load())
 </script>
 
 <template>
@@ -138,13 +96,27 @@ onMounted(async () => {
   >
     <!-- card 类自带 absolute，须补 relative 使其回归文档流，否则正文/加载卡片不占高度导致下方点赞按钮与内容重叠错位 -->
     <div v-if="loading" class="card relative px-6 py-3 text-sm text-secondary">加载中…</div>
+    <div
+      v-else-if="loadError"
+      class="card relative flex flex-wrap items-center gap-3 px-6 py-3 text-sm"
+    >
+      <span style="color: #e5484d">{{ loadError }}</span>
+      <button
+        type="button"
+        class="text-secondary rounded-lg border px-3 py-1 text-xs transition-colors hover:text-brand"
+        :style="{ borderColor: 'var(--color-border)' }"
+        @click="load()"
+      >
+        重试
+      </button>
+    </div>
 
     <template v-else>
       <div class="mb-12 w-full text-center">
         <h1 class="text-4xl font-bold">{{ displayTitle }}</h1>
       </div>
 
-      <!-- 编辑模式：标题 + TinyMCE 富文本（保存后写入 localStorage 本地持久化，夜间样式随主题变量自动协调） -->
+      <!-- 编辑模式：标题 + TinyMCE 富文本（保存后写入后端数据库，夜间样式随主题变量自动协调） -->
       <div v-if="editing" class="card relative w-full !rounded-[24px] !p-4 md:!p-6">
         <div class="mb-3">
           <span class="text-secondary mb-1 block text-xs">标题</span>
@@ -174,16 +146,17 @@ onMounted(async () => {
           </button>
           <button
             type="button"
-            class="brand-btn flex items-center gap-2 rounded-xl px-5 py-2 text-sm text-white"
+            class="brand-btn flex items-center gap-2 rounded-xl px-5 py-2 text-sm text-white disabled:cursor-not-allowed disabled:opacity-60"
+            :disabled="saving"
             @click="saveEdit"
           >
             <Save :size="16" />
-            保存
+            {{ saving ? '保存中…' : '保存' }}
           </button>
         </div>
       </div>
 
-      <!-- 本地富文本内容（博主编辑后的版本） -->
+      <!-- 正文：服务端富文本（DOMPurify 清洗后渲染） -->
       <div
         v-else-if="displayHtml"
         class="card bg-article relative w-full !rounded-[24px] !p-6 md:!p-8"
@@ -191,24 +164,8 @@ onMounted(async () => {
         <div class="prose max-w-none" v-html="displayHtml" />
       </div>
 
-      <!-- 数据源分组卡片（尚未本地编辑过的默认展示） -->
-      <div v-else class="flex w-full flex-col gap-6">
-        <section v-for="(group, gi) in data?.list || []" :key="gi" class="card relative w-full">
-          <h2 v-if="group.title" class="text-lg font-semibold">
-            {{ group.title }}
-          </h2>
-          <ul v-if="group.list?.length" class="mt-4 space-y-3">
-            <li
-              v-for="(line, li) in group.list"
-              :key="li"
-              class="text-secondary flex items-start gap-3 text-sm leading-relaxed"
-            >
-              <span class="bg-secondary mt-1.5 h-2 w-2 shrink-0 rounded-full" />
-              <span>{{ line }}</span>
-            </li>
-          </ul>
-        </section>
-      </div>
+      <!-- 正文为空时兕底 -->
+      <div v-else class="card relative px-6 py-3 text-secondary text-sm">暂无内容</div>
 
       <!-- 博主操作区：仅博主（超级管理员）可见，与页面内容分隔 -->
       <div

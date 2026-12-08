@@ -4,7 +4,7 @@
  *
  * 由推荐分享页 ShareView 的「添加链接」按钮打开（仅博主可见入口）；
  * 字段：名称（必填）/ 链接（必填，缺省协议自动补 https://）/ 描述（可选）。
- * 提交写入 share-links store（localStorage 持久化），成功后关闭并 emit('added')。
+ * 提交写入后端接口（仅博主，/api/share/），成功后关闭并 emit('added')。
  * 交互与视觉：对齐 LogoutConfirmModal（Esc / 遮罩关闭、玻璃质感弹窗）。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -21,6 +21,8 @@ const name = ref('')
 const url = ref('')
 const description = ref('')
 const error = ref('')
+/** 提交中：禁用添加按钮，避免重复请求 */
+const saving = ref(false)
 
 function close() {
   visible.value = false
@@ -32,7 +34,7 @@ function normalizeUrl(input: string): string {
   return /^https?:\/\//i.test(t) ? t : `https://${t}`
 }
 
-function submit() {
+async function submit() {
   error.value = ''
   const finalName = name.value.trim()
   const finalUrl = normalizeUrl(url.value)
@@ -52,9 +54,14 @@ function submit() {
     error.value = '链接格式不正确，请检查后重试'
     return
   }
-  if (!store.addLink({ name: finalName, url: finalUrl, description: finalDesc })) {
-    error.value = '保存失败（本地存储不可用或容量已满）'
+  saving.value = true
+  try {
+    await store.addLink({ name: finalName, url: finalUrl, description: finalDesc })
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '保存失败，请稍后重试'
     return
+  } finally {
+    saving.value = false
   }
   visible.value = false
   emit('added')
@@ -173,10 +180,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </button>
             <button
               type="button"
-              class="brand-btn rounded-xl px-5 py-2 text-sm text-white"
+              class="brand-btn rounded-xl px-5 py-2 text-sm text-white disabled:cursor-not-allowed disabled:opacity-60"
+              :disabled="saving"
               @click="submit"
             >
-              添加
+              {{ saving ? '保存中…' : '添加' }}
             </button>
           </footer>
         </section>

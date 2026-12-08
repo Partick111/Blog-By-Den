@@ -4,7 +4,7 @@
  *
  * 由生活记录页 LifeView 的「添加动态」/ 每条记录的编辑按钮打开（仅博主可见入口）；
  * 字段：日期（默认今天）/ 标题（必填）/ 心情 emoji（可选）/ 正文（必填）/ 配图 URL（可选，每行一个）。
- * record 为空时新增，否则编辑现有记录；提交写入 life-records store，成功后关闭并 emit('saved')。
+ * record 为空时新增，否则编辑现有记录；提交写入后端接口（仅博主），成功后关闭并 emit('saved')。
  * 交互与视觉：对齐 ShareLinkModal（Esc / 遮罩关闭、玻璃质感弹窗）。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -27,6 +27,8 @@ const content = ref('')
 /** 配图 URL：每行一个 */
 const imagesText = ref('')
 const error = ref('')
+/** 提交中：禁用保存按钮，避免重复请求 */
+const saving = ref(false)
 
 /** 本地日期 YYYY-MM-DD（避免 toISOString 的时区偏移） */
 function todayLocal(): string {
@@ -39,7 +41,7 @@ function close() {
   visible.value = false
 }
 
-function submit() {
+async function submit() {
   error.value = ''
   const finalTitle = title.value.trim()
   const finalContent = content.value.trim()
@@ -71,12 +73,15 @@ function submit() {
     images
   }
 
-  const ok = props.record
-    ? store.updateRecord({ id: props.record.id, ...payload })
-    : store.addRecord(payload)
-  if (!ok) {
-    error.value = '保存失败（本地存储不可用或容量已满）'
+  saving.value = true
+  try {
+    if (props.record) await store.saveRecord(props.record.id, payload)
+    else await store.addRecord(payload)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '保存失败，请稍后重试'
     return
+  } finally {
+    saving.value = false
   }
   visible.value = false
   emit('saved')
@@ -230,10 +235,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </button>
             <button
               type="button"
-              class="brand-btn rounded-xl px-5 py-2 text-sm text-white"
+              class="brand-btn rounded-xl px-5 py-2 text-sm text-white disabled:cursor-not-allowed disabled:opacity-60"
+              :disabled="saving"
               @click="submit"
             >
-              {{ isEdit ? '保存修改' : '添加' }}
+              {{ saving ? '保存中…' : isEdit ? '保存修改' : '添加' }}
             </button>
           </footer>
         </section>

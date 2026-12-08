@@ -54,12 +54,6 @@ export interface Category {
   count?: number
 }
 
-/** 关于页 */
-export interface About {
-  title?: string
-  list?: { title?: string; list?: string[] }[]
-}
-
 /** 站点主题色 */
 export interface SiteTheme {
   colorBrand: string

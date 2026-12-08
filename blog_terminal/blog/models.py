@@ -235,3 +235,94 @@ class ThreadWrite(models.Model):
 
     def __str__(self) -> str:
         return f"{self.thread_id}/{self.task_id}#{self.idx}"
+
+
+# ==================== 站点内容（服务端存储，替代早期前端 localStorage） ====================
+
+
+class Project(models.Model):
+    """我的项目（列表展示）
+
+    - 默认数据由迁移 0006 写入，之后通过接口 / Admin 维护；
+    - sort_order 越小越靠前，新增项目取当前最小值 - 10（排最前）。
+    """
+
+    name = models.CharField("名称", max_length=80)
+    description = models.TextField("描述", blank=True, default="")
+    tags = models.JSONField("技术栈标签", default=list, blank=True)
+    url = models.CharField("项目链接", max_length=300, blank=True, default="")
+    sort_order = models.IntegerField("排序", default=0, db_index=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "我的项目"
+        verbose_name_plural = "我的项目"
+        ordering = ["sort_order", "id"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class LifeRecord(models.Model):
+    """生活记录（时间线展示）
+
+    - 按日期倒序；同一日期内后建（id 更大）的在前，与前端原合并规则一致。
+    """
+
+    date = models.DateField("日期", db_index=True)
+    title = models.CharField("标题", max_length=120)
+    content = models.TextField("正文")
+    mood = models.CharField("心情 emoji", max_length=8, blank=True, default="")
+    images = models.JSONField("配图", default=list, blank=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "生活记录"
+        verbose_name_plural = "生活记录"
+        ordering = ["-date", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.date} {self.title}"
+
+
+class ShareLink(models.Model):
+    """推荐分享链接
+
+    - 默认数据由迁移 0006 写入；新增链接取当前最大值 + 10（追加末尾）；
+    - 删除为物理删除（入库后不再需要「隐藏列表」机制）。
+    """
+
+    name = models.CharField("名称", max_length=120)
+    url = models.CharField("链接", max_length=300)
+    description = models.TextField("描述", blank=True, default="")
+    sort_order = models.IntegerField("排序", default=0, db_index=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "分享链接"
+        verbose_name_plural = "分享链接"
+        ordering = ["sort_order", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.name}（{self.url}）"
+
+
+class AboutContent(models.Model):
+    """关于页内容（单例，固定 pk=1；富文本 HTML 由 TinyMCE 维护）"""
+
+    title = models.CharField("标题", max_length=40, default="关于")
+    html = models.TextField("正文（富文本 HTML）", blank=True, default="")
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        verbose_name = "关于页内容"
+        verbose_name_plural = "关于页内容"
+
+    def __str__(self) -> str:
+        return f"关于页：{self.title}"
+
+    @classmethod
+    def load(cls) -> "AboutContent":
+        """读取单例（不存在时创建空记录）"""
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj

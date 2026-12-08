@@ -91,7 +91,7 @@ blog/                          # 工作区根目录
     │   ├── urls.py            # 根路由：/admin/ 与 /api/
     │   └── asgi.py            # ASGI 入口：HTTP + WebSocket（AllowedHostsOriginValidator）
     ├── blog/
-    │   ├── models.py          # 7 张表（文章 / 统计 / 点赞 / AI 配置 / 会话 / 检查点，第 5.2 节）
+    │   ├── models.py          # 11 张表（文章 / 统计 / 点赞 / AI 配置 / 会话 / 检查点 / 项目 / 生活 / 分享 / 关于，第 5.2 节）
     │   ├── views.py           # 全部 REST 接口视图
     │   ├── urls.py            # 应用路由（挂载于 /api/）
     │   ├── serializers.py     # 注册校验（3-20 用户名 / ≥6 密码）与用户序列化
@@ -182,7 +182,7 @@ npm run preview    # 本地预览构建产物
 | `AI_EMBED_API_KEY` / `AI_EMBED_BASE_URL` | acedata 代理 | base_url 只填根地址 `https://api.acedata.cloud/openai` |
 | `AI_EMBED_CTX_LENGTH` | `False` | 关闭 LangChain 的 tiktoken token 数组输入（acedata 只接受字符串，见 5.5 踩坑记录） |
 
-### 5.2 数据模型（7 张表）
+### 5.2 数据模型（11 张表）
 
 | 表 | 职责 | 关键字段与约束 |
 | --- | --- | --- |
@@ -193,6 +193,10 @@ npm run preview    # 本地预览构建产物
 | `ChatThread` | AI 会话元数据 | `thread_id`（UUID，唯一）、`title`（首条消息截断 30 字）、归属用户 |
 | `ThreadCheckpoint` | LangGraph 检查点 | 二进制序列化状态；`(thread_id, checkpoint_ns, checkpoint_id)` 唯一 |
 | `ThreadWrite` | LangGraph 中间写入 | 与 checkpoint 配套；`(thread_id, ns, checkpoint_id, task_id, idx)` 唯一 |
+| `Project` | 我的项目 | `name / description / tags(JSON) / url / sort_order`；新增取当前最小值-10 排最前；删除为物理删除 |
+| `LifeRecord` | 生活记录 | `date / title / content / mood / images(JSON)`；按 `(-date, -id)` 排序（同日新建在前） |
+| `ShareLink` | 分享链接 | `name / url / description / sort_order`；新增取当前最大值+10 追加末尾 |
+| `AboutContent` | 关于页（单例，pk=1） | `title / html`；富文本由 TinyMCE 维护，正文纯文本非空校验 |
 
 ### 5.3 REST API 一览（均挂载于 `/api/`）
 
@@ -204,6 +208,23 @@ npm run preview    # 本地预览构建产物
 | `POST /api/auth/login/` | 公开 | 登录（用户名大小写不敏感） |
 | `GET /api/auth/me/` | 登录 | 当前用户 `{ id, username, is_superuser }` |
 | `POST /api/auth/logout/` | 公开 | 无状态登出（前端清除本地 token 即完成） |
+
+**站点内容**
+
+| 接口 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/categories/` | 游客 | 文章分类列表（`{ slug, name }`），发布 / 编辑表单下拉用 |
+| `GET /api/projects/` | 游客 | 我的项目列表（按 sort_order，新增排最前） |
+| `POST /api/projects/` | 博主 | 新增项目（自动置顶） |
+| `PUT / DELETE /api/projects/{id}/` | 博主 | 编辑 / 物理删除项目 |
+| `GET /api/life/` | 游客 | 生活记录列表（日期倒序、同日新建在前） |
+| `POST /api/life/` | 博主 | 新增记录 |
+| `PUT / DELETE /api/life/{id}/` | 博主 | 编辑 / 物理删除记录 |
+| `GET /api/share/` | 游客 | 分享链接列表（按 sort_order，新增追加末尾） |
+| `POST /api/share/` | 博主 | 新增链接（追加末尾） |
+| `DELETE /api/share/{id}/` | 博主 | 物理删除链接 |
+| `GET /api/about/` | 游客 | 关于页单例 `{ title, html }`（富文本） |
+| `PUT /api/about/` | 博主 | 保存关于页（正文纯文本非空校验） |
 
 **文章统计**
 
@@ -325,6 +346,7 @@ LangGraph `astream`（`stream_mode=["messages","updates"]`）：仅转发 genera
 ## 6. 前端设计要点
 
 - **文章数据**：`src/api/blog.ts` 全部走服务端接口——列表 `GET /api/blogs/`（`q` 关键词由数据库检索）、详情 `GET /api/blogs/<slug>/`、发布 / 编辑 / 删除仅博主（权限由后端校验，保存 / 删除后自动同步向量库）；接口失败如实展示错误态，不做本地降级。
+- **站点内容**：我的项目 / 生活记录 / 分享链接 / 关于页全部走服务端接口（`src/api/content.ts`）——读接口游客可用，写接口仅博主（权限由后端校验）；加载失败展示错误与重试，不做本地降级。
 - **认证**：登录态存 localStorage（键 `blog-auth-user`）；启动时 token 预检 + `/auth/me` 校验（同步 `is_superuser`）；401 / WS 4401 自动登出并弹登录窗；未登录点赞 / 打开 AI 会先弹登录窗，登录成功后自动续做原操作。
 - **AI 面板**（`AIChatEntry.vue` + `useAiChat.ts`）：WebSocket 地址按当前页面协议自适应（HTTPS 用 `wss://`，否则 `ws://`，路径固定 `/ws/ai/chat/`）；打字机式流式渲染（done 帧覆盖）；左上角菜单「新建对话 / 历史记录」（历史会话可继续聊、删除）；标题栏「设置」（AISettingsModal：大模型配置 + 测试 + 知识库状态 / 重建，仅登录可见）与「退出登录」。
 - **主题与视觉**：日夜主题通过 `<html>.night` 类 + localStorage（`yysuni_night_mode`），index.html 内联脚本在首屏渲染前恢复，避免闪烁；主题色由 `site-content.json` 注入 CSS 变量。
@@ -338,7 +360,6 @@ LangGraph `astream`（`stream_mode=["messages","updates"]`）：仅转发 genera
 | `blog-auth-user` | 当前登录用户（用户名、JWT token / refresh） |
 | `yysuni_night_mode` | 日夜主题偏好 |
 | `yysuni_blog_read_articles` | 已读文章标记 |
-| `yysuni_about_edit` / `yysuni_share_*` / `yysuni_life_*` / `yysuni_projects_*` | 关于页编辑、分享链接、生活记录、我的项目的本地增删改记录 |
 
 ---
 
@@ -382,7 +403,6 @@ OpenAI 兼容 SDK 的 `base_url` 只填根地址（如 `https://api.deepseek.com
 
 ## 8. 已知限制与后续方向
 
-- 我的项目 / 生活记录 / 分享链接 / 关于页编辑仍为前端 localStorage 实现，仅当前浏览器生效、跨设备不同步；后端已具备认证与文章 CRUD，可参照文章的实现逐步服务端化；
 - 项目未配置自动化测试与 CI（后端 `tests.py` 为空、前端无单测），回归依赖手工验证；
 - 默认 `DEBUG=True` 且 `SECRET_KEY` 为开发值，生产部署须按 FAQ Q8 收紧；
 - 通道层默认单进程内存实现（memory），多 worker 部署需切换 redis 通道层；

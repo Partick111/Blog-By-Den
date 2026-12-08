@@ -1,184 +1,62 @@
 /**
- * 我的项目（Pinia store）。
+ * 我的项目（Pinia store）——服务端存储。
  *
- * - 默认项目来自 src/config/mock-projects.ts；博主新增 / 编辑的内容存 localStorage
- * - 新增项目存 yysuni_projects_added（新增的展示在列表最前）；
- *   对默认项目的编辑存 yysuni_projects_overrides；删除默认项目记入 yysuni_projects_removed
- *   （打包静态数据无法物理删除，同文章隐藏机制），本地新增的项目可直接物理删除；
- *   清除浏览器 localStorage 即可恢复默认数据
+ * - 列表：GET /api/projects/（后端数据库为唯一数据源，顺序即展示顺序，新增排最前）
+ * - 新增 / 编辑 / 删除：仅博主（后端校验 is_superuser；失败抛出带 detail 的 Error）
+ * - 加载失败记录 loadError，由页面展示并提供重试（不做本地降级）
  * - 使用方：我的项目页 ProjectListView、编辑弹窗 ProjectModal
  */
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import { MOCK_PROJECTS, type MockProject } from '@/config/mock-projects'
+import {
+  contentErrorMessage,
+  createProject,
+  deleteProject,
+  getProjects,
+  updateProject
+} from '@/api/content'
+import type { Project, ProjectInput } from '@/types/content'
 
-/** 本地存储键：新增项目 / 编辑覆盖（id → 项目）/ 已删除的默认项目 id */
-const ADDED_KEY = 'yysuni_projects_added'
-const OVERRIDES_KEY = 'yysuni_projects_overrides'
-const REMOVED_KEY = 'yysuni_projects_removed'
-
-export type Project = MockProject
-
-/** 新增 / 编辑时的表单输入 */
-export interface ProjectInput {
-  name: string
-  description: string
-  tags: string[]
-  url: string
-}
-
-/** 校验项目形状，过滤损坏项 */
-function sanitizeProjects(input: unknown): Project[] {
-  if (!Array.isArray(input)) return []
-  return input
-    .filter(
-      (item): item is Project =>
-        !!item &&
-        typeof item === 'object' &&
-        typeof (item as Project).id === 'string' &&
-        typeof (item as Project).name === 'string'
-    )
-    .map(item => ({
-      id: item.id,
-      name: item.name,
-      description: typeof item.description === 'string' ? item.description : '',
-      tags: Array.isArray(item.tags)
-        ? item.tags.filter((tag): tag is string => typeof tag === 'string')
-        : [],
-      url: typeof item.url === 'string' && item.url ? item.url : undefined
-    }))
-}
-
-/** 校验编辑覆盖表（id → 项目），过滤损坏项 */
-function sanitizeOverrides(input: unknown): Record<string, Project> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return {}
-  const result: Record<string, Project> = {}
-  for (const item of sanitizeProjects(Object.values(input as Record<string, unknown>))) {
-    result[item.id] = item
-  }
-  return result
-}
+export type { Project, ProjectInput }
 
 export const useProjectsStore = defineStore('projects', () => {
-  /** 博主新增的项目（最新添加的在前） */
-  const added = ref<Project[]>([])
-  /** 对默认项目的编辑覆盖（id → 项目） */
-  const overrides = ref<Record<string, Project>>({})
-  /** 被删除的项目 id（默认项目无法物理删除） */
-  const removed = ref<string[]>([])
+  const items = ref<Project[]>([])
+  const loading = ref(false)
   const loaded = ref(false)
+  const loadError = ref('')
 
-  function load() {
-    if (loaded.value) return
-    loaded.value = true
+  /** 拉取项目列表（已加载则跳过；失败记录 loadError 供页面重试） */
+  async function load() {
+    if (loaded.value || loading.value) return
+    loading.value = true
+    loadError.value = ''
     try {
-      const rawAdded = localStorage.getItem(ADDED_KEY)
-      if (rawAdded) added.value = sanitizeProjects(JSON.parse(rawAdded))
-      const rawOverrides = localStorage.getItem(OVERRIDES_KEY)
-      if (rawOverrides) overrides.value = sanitizeOverrides(JSON.parse(rawOverrides))
-      const rawRemoved = localStorage.getItem(REMOVED_KEY)
-      if (rawRemoved) {
-        const parsed = JSON.parse(rawRemoved)
-        if (Array.isArray(parsed)) {
-          removed.value = parsed.filter((id): id is string => typeof id === 'string')
-        }
-      }
-    } catch {
-      /* 本地数据损坏时按空处理，不阻塞页面 */
+      items.value = await getProjects()
+      loaded.value = true
+    } catch (e) {
+      loadError.value = contentErrorMessage(e, '加载项目失败，请稍后重试')
+    } finally {
+      loading.value = false
     }
   }
 
-  function persist(key: string, value: unknown): boolean {
-    try {
-      localStorage.setItem(key, JSON.stringify(value))
-      return true
-    } catch {
-      return false
-    }
+  /** 新增项目（后端返回创建结果，排最前） */
+  async function addProject(input: ProjectInput): Promise<void> {
+    const created = await createProject(input)
+    items.value = [created, ...items.value]
   }
 
-  /** 合并列表：博主新增（最新在前）+ 默认项目（应用编辑覆盖、剔除已删除） */
-  const items = computed<Project[]>(() => [
-    ...added.value.filter(item => !removed.value.includes(item.id)),
-    ...MOCK_PROJECTS.filter(item => !removed.value.includes(item.id)).map(item => ({
-      ...item,
-      ...(overrides.value[item.id] ?? {})
-    }))
-  ])
-
-  /** 新增项目（持久化失败返回 false） */
-  function addProject(input: ProjectInput): boolean {
-    const next: Project = {
-      id: `project-local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      name: input.name,
-      description: input.description,
-      tags: input.tags,
-      url: input.url || undefined
-    }
-    const backup = [...added.value]
-    added.value = [next, ...added.value]
-    if (!persist(ADDED_KEY, added.value)) {
-      added.value = backup
-      return false
-    }
-    return true
+  /** 编辑项目（id 为数据库主键） */
+  async function saveProject(id: number, input: ProjectInput): Promise<void> {
+    const updated = await updateProject(id, input)
+    items.value = items.value.map(item => (item.id === id ? updated : item))
   }
 
-  /** 编辑项目：新增的直接更新；默认项目记入编辑覆盖表（持久化失败返回 false） */
-  function updateProject(project: Project): boolean {
-    const normalized: Project = {
-      id: project.id,
-      name: project.name,
-      description: project.description,
-      tags: project.tags,
-      url: project.url || undefined
-    }
-    if (added.value.some(item => item.id === project.id)) {
-      const backup = [...added.value]
-      added.value = added.value.map(item => (item.id === project.id ? normalized : item))
-      if (!persist(ADDED_KEY, added.value)) {
-        added.value = backup
-        return false
-      }
-      return true
-    }
-    const backup = { ...overrides.value }
-    overrides.value = { ...overrides.value, [project.id]: normalized }
-    if (!persist(OVERRIDES_KEY, overrides.value)) {
-      overrides.value = backup
-      return false
-    }
-    return true
+  /** 删除项目（物理删除） */
+  async function removeProject(id: number): Promise<void> {
+    await deleteProject(id)
+    items.value = items.value.filter(item => item.id !== id)
   }
 
-  /** 删除项目：新增的直接移除；默认项目记入隐藏列表（持久化失败返回 false） */
-  function removeProject(project: Project): boolean {
-    if (added.value.some(item => item.id === project.id)) {
-      const backup = [...added.value]
-      added.value = added.value.filter(item => item.id !== project.id)
-      if (!persist(ADDED_KEY, added.value)) {
-        added.value = backup
-        return false
-      }
-      return true
-    }
-    const backup = [...removed.value]
-    removed.value = [...removed.value, project.id]
-    if (!persist(REMOVED_KEY, removed.value)) {
-      removed.value = backup
-      return false
-    }
-    // 顺带清理该项目的编辑覆盖，避免残留
-    if (overrides.value[project.id]) {
-      const next = { ...overrides.value }
-      delete next[project.id]
-      overrides.value = next
-      persist(OVERRIDES_KEY, overrides.value)
-    }
-    return true
-  }
-
-  void load()
-
-  return { added, overrides, removed, items, addProject, updateProject, removeProject, load }
+  return { items, loading, loaded, loadError, load, addProject, saveProject, removeProject }
 })

@@ -1,4 +1,4 @@
-"""序列化器与内容工具：认证校验、文章读写、正文纯文本/摘要/slug 生成"""
+"""序列化器与内容工具：认证校验、文章读写、站点内容、正文纯文本/摘要/slug 生成"""
 
 import html as html_lib
 import re
@@ -7,7 +7,7 @@ import time
 from django.contrib.auth.models import User
 from rest_framework import serializers
 
-from .models import Article
+from .models import AboutContent, Article, LifeRecord, Project, ShareLink
 
 # 与前端 AuthModal / auth store 保持一致的校验规则
 USERNAME_MIN = 3
@@ -129,6 +129,49 @@ class ArticleWriteSerializer(serializers.Serializer):
         if not plain_text(attrs["content"], attrs.get("format", Article.FORMAT_HTML)):
             raise serializers.ValidationError({"content": "请填写文章正文"})
         return attrs
+
+
+# ==================== 站点内容（我的项目 / 生活记录 / 分享链接 / 关于页） ====================
+
+
+class ProjectSerializer(serializers.ModelSerializer):
+    """项目：与前端 Project 字段对齐（id 为数据库主键）"""
+
+    class Meta:
+        model = Project
+        fields = ("id", "name", "description", "tags", "url")
+
+
+class LifeRecordSerializer(serializers.ModelSerializer):
+    """生活记录：日期以 YYYY-MM-DD 收发（与前端 date 字段一致）"""
+
+    date = serializers.DateField(format="%Y-%m-%d")
+
+    class Meta:
+        model = LifeRecord
+        fields = ("id", "date", "title", "content", "mood", "images")
+
+
+class ShareLinkSerializer(serializers.ModelSerializer):
+    """分享链接：name / url / description"""
+
+    class Meta:
+        model = ShareLink
+        fields = ("id", "name", "url", "description")
+
+
+class AboutContentSerializer(serializers.ModelSerializer):
+    """关于页：单例 { title, html }"""
+
+    class Meta:
+        model = AboutContent
+        fields = ("title", "html")
+
+    def validate_html(self, value: str) -> str:
+        # 富文本允许标签，但要求可见文本非空（避免「只有空段落」的正文入库）
+        if not plain_text(value, Article.FORMAT_HTML):
+            raise serializers.ValidationError("正文不能为空")
+        return value
 
 
 # ==================== 内容工具（视图与命令共用） ====================

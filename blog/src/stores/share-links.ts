@@ -1,127 +1,55 @@
 /**
- * 推荐分享链接（Pinia store）。
+ * 推荐分享链接（Pinia store）——服务端存储。
  *
- * - 默认链接来自 src/config/mock-share.ts；博主添加的链接存 localStorage（键 yysuni_share_links）
- * - 删除默认链接记入隐藏列表（打包静态数据无法物理删除，同文章隐藏机制），
- *   本地添加的链接可直接物理删除；清除浏览器 localStorage 即可恢复默认数据
- * - 使用方：推荐分享页 ShareView、首页随机推荐卡 ShareCard
+ * - 列表：GET /api/share/（后端数据库为唯一数据源；新增追加末尾，删除为物理删除）
+ * - 新增 / 删除：仅博主（后端校验 is_superuser；失败抛出带 detail 的 Error）
+ * - 加载失败记录 loadError，由页面展示并提供重试（不做本地降级）
+ * - 使用方：推荐分享页 ShareView、首页随机推荐卡 ShareCard、添加弹窗 ShareLinkModal
  */
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import { MOCK_SHARES, type MockShareItem } from '@/config/mock-share'
+import {
+  contentErrorMessage,
+  createShareLink,
+  deleteShareLink,
+  getShareLinks
+} from '@/api/content'
+import type { ShareLink, ShareLinkInput } from '@/types/content'
 
-/** 本地存储键：博主添加的链接 / 被删除的默认链接（url 列表） */
-const ADDED_KEY = 'yysuni_share_links'
-const REMOVED_KEY = 'yysuni_share_removed'
-
-export interface ShareLink extends MockShareItem {
-  /** 是否博主添加的本地链接（本地链接支持物理删除） */
-  isLocal?: boolean
-}
-
-/** 校验数据形状，过滤损坏项 */
-function sanitizeLinks(input: unknown): ShareLink[] {
-  if (!Array.isArray(input)) return []
-  return input
-    .filter(
-      (item): item is ShareLink =>
-        !!item &&
-        typeof item === 'object' &&
-        typeof (item as ShareLink).name === 'string' &&
-        typeof (item as ShareLink).url === 'string'
-    )
-    .map(item => ({
-      name: item.name,
-      url: item.url,
-      description: typeof item.description === 'string' ? item.description : '',
-      isLocal: true
-    }))
-}
+export type { ShareLink, ShareLinkInput }
 
 export const useShareLinksStore = defineStore('share-links', () => {
-  /** 博主添加的链接 */
-  const added = ref<ShareLink[]>([])
-  /** 被删除的默认链接 url */
-  const removed = ref<string[]>([])
+  const links = ref<ShareLink[]>([])
+  const loading = ref(false)
   const loaded = ref(false)
+  const loadError = ref('')
 
-  function load() {
-    if (loaded.value) return
-    loaded.value = true
+  /** 拉取分享链接（已加载则跳过；失败记录 loadError 供页面重试） */
+  async function load() {
+    if (loaded.value || loading.value) return
+    loading.value = true
+    loadError.value = ''
     try {
-      const rawAdded = localStorage.getItem(ADDED_KEY)
-      if (rawAdded) added.value = sanitizeLinks(JSON.parse(rawAdded))
-      const rawRemoved = localStorage.getItem(REMOVED_KEY)
-      if (rawRemoved) {
-        const parsed = JSON.parse(rawRemoved)
-        if (Array.isArray(parsed))
-          removed.value = parsed.filter((u): u is string => typeof u === 'string')
-      }
-    } catch {
-      /* 本地数据损坏时按空处理，不阻塞页面 */
+      links.value = await getShareLinks()
+      loaded.value = true
+    } catch (e) {
+      loadError.value = contentErrorMessage(e, '加载分享链接失败，请稍后重试')
+    } finally {
+      loading.value = false
     }
   }
 
-  function persistAdded(): boolean {
-    try {
-      localStorage.setItem(ADDED_KEY, JSON.stringify(added.value))
-      return true
-    } catch {
-      return false
-    }
+  /** 新增链接（后端返回创建结果，追加末尾） */
+  async function addLink(input: ShareLinkInput): Promise<void> {
+    const created = await createShareLink(input)
+    links.value = [...links.value, created]
   }
 
-  function persistRemoved(): boolean {
-    try {
-      localStorage.setItem(REMOVED_KEY, JSON.stringify(removed.value))
-      return true
-    } catch {
-      return false
-    }
+  /** 删除链接（物理删除） */
+  async function removeLink(id: number): Promise<void> {
+    await deleteShareLink(id)
+    links.value = links.value.filter(item => item.id !== id)
   }
 
-  /** 合并列表：默认链接（剔除已删除）+ 博主添加的链接 */
-  const links = computed<ShareLink[]>(() => [
-    ...MOCK_SHARES.filter(item => !removed.value.includes(item.url)).map(item => ({
-      ...item,
-      isLocal: false
-    })),
-    ...added.value
-  ])
-
-  /** 博主添加链接（持久化失败返回 false） */
-  function addLink(input: { name: string; url: string; description: string }): boolean {
-    const next: ShareLink = { ...input, isLocal: true }
-    const backup = [...added.value]
-    added.value = [...added.value, next]
-    if (!persistAdded()) {
-      added.value = backup
-      return false
-    }
-    return true
-  }
-
-  /** 删除链接：本地添加的直接移除；默认链接记入隐藏列表（持久化失败返回 false） */
-  function removeLink(link: ShareLink): boolean {
-    if (link.isLocal) {
-      const backup = [...added.value]
-      added.value = added.value.filter(item => item.url !== link.url)
-      if (!persistAdded()) {
-        added.value = backup
-        return false
-      }
-      return true
-    }
-    const backup = [...removed.value]
-    removed.value = [...removed.value, link.url]
-    if (!persistRemoved()) {
-      removed.value = backup
-      return false
-    }
-    return true
-  }
-
-  void load()
-
-  return { added, removed, links, addLink, removeLink, load }
+  return { links, loading, loaded, loadError, load, addLink, removeLink }
 })

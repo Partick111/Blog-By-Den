@@ -2,11 +2,11 @@
 /**
  * ShareView.vue —— 「推荐分享」页面
  *
- * 展示分享链接列表（默认来自 mock-share.ts，博主添加的存 localStorage）；
- * 链接可直接点击跳转；博主（超级管理员）可添加 / 删除链接；
- * 删除为内联二次确认（默认链接记入隐藏列表，本地添加的物理删除）。
+ * 展示分享链接列表（后端接口 GET /api/share/，仅博主可添加 / 删除）；
+ * 链接可直接点击跳转；删除为内联二次确认（物理删除）；
+ * 加载失败展示错误与重试。
  */
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { ExternalLink, Plus, Trash2 } from 'lucide-vue-next'
 import ShareLinkModal from '@/components/ShareLinkModal.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -16,21 +16,26 @@ const auth = useAuthStore()
 const store = useShareLinksStore()
 
 const showAdd = ref(false)
-/** 正在确认删除的链接 url（内联二次确认） */
-const confirmingUrl = ref('')
+/** 正在确认删除的链接 id（内联二次确认；null 表示无） */
+const confirmingId = ref<number | null>(null)
 const deleteError = ref('')
 
 function toggleConfirm(link: ShareLink) {
   deleteError.value = ''
-  confirmingUrl.value = confirmingUrl.value === link.url ? '' : link.url
+  confirmingId.value = confirmingId.value === link.id ? null : link.id
 }
 
-function doRemove(link: ShareLink) {
-  if (!store.removeLink(link)) {
-    deleteError.value = '删除失败（本地存储不可用）'
+async function doRemove(link: ShareLink) {
+  deleteError.value = ''
+  try {
+    await store.removeLink(link.id)
+  } catch (e) {
+    deleteError.value = e instanceof Error ? e.message : '删除失败，请稍后重试'
   }
-  confirmingUrl.value = ''
+  confirmingId.value = null
 }
+
+onMounted(() => void store.load())
 </script>
 
 <template>
@@ -57,9 +62,26 @@ function doRemove(link: ShareLink) {
 
     <p v-if="deleteError" class="w-full text-xs" style="color: #e5484d">{{ deleteError }}</p>
 
+    <!-- 数据加载：加载中 / 失败重试 -->
+    <div v-if="store.loading" class="card relative px-6 py-3 text-secondary text-sm">加载中…</div>
+    <div
+      v-else-if="store.loadError"
+      class="card relative flex flex-wrap items-center gap-3 px-6 py-3 text-sm"
+    >
+      <span style="color: #e5484d">{{ store.loadError }}</span>
+      <button
+        type="button"
+        class="text-secondary rounded-lg border px-3 py-1 text-xs transition-colors hover:text-brand"
+        :style="{ borderColor: 'var(--color-border)' }"
+        @click="store.load()"
+      >
+        重试
+      </button>
+    </div>
+
     <!-- 分享列表 -->
     <div class="flex w-full flex-col gap-6">
-      <section v-for="link in store.links" :key="link.url" class="card relative w-full !p-5">
+      <section v-for="link in store.links" :key="link.id" class="card relative w-full !p-5">
         <div class="flex items-start gap-4">
           <!-- 图标块：首字符占位（与首页随机推荐卡一致） -->
           <div
@@ -117,7 +139,7 @@ function doRemove(link: ShareLink) {
 
             <!-- 删除内联二次确认（仅博主） -->
             <div
-              v-if="auth.isSuperuser && confirmingUrl === link.url"
+              v-if="auth.isSuperuser && confirmingId === link.id"
               class="mt-3 flex flex-wrap items-center gap-3 border-t pt-3"
               :style="{ borderColor: 'var(--color-border)' }"
             >
@@ -134,7 +156,7 @@ function doRemove(link: ShareLink) {
                 type="button"
                 class="text-secondary rounded-lg border px-3 py-1 text-xs transition-colors hover:text-brand"
                 :style="{ borderColor: 'var(--color-border)' }"
-                @click="confirmingUrl = ''"
+                @click="confirmingId = null"
               >
                 取消
               </button>
@@ -143,8 +165,11 @@ function doRemove(link: ShareLink) {
         </div>
       </section>
 
-      <!-- 空状态 -->
-      <div v-if="!store.links.length" class="card relative px-6 py-3 text-secondary text-sm">
+      <!-- 空状态（数据为空时兜底；加载中 / 失败不显示） -->
+      <div
+        v-if="!store.loading && !store.loadError && !store.links.length"
+        class="card relative px-6 py-3 text-secondary text-sm"
+      >
         暂无分享内容
       </div>
     </div>
