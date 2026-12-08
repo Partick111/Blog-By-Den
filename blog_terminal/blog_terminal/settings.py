@@ -223,6 +223,15 @@ REST_FRAMEWORK = {
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.AllowAny",),
+    # 接口节流：ScopedRateThrottle 仅对声明了 throttle_scope 的视图生效，
+    # 其余接口不受影响。限流键为登录用户（user pk），未登录退化为 IP。
+    "DEFAULT_THROTTLE_CLASSES": ("rest_framework.throttling.ScopedRateThrottle",),
+    "DEFAULT_THROTTLE_RATES": {
+        # AI 对话 REST 兜底路径（主通道为 WebSocket）：每用户 30 次/分钟
+        "ai-chat": "30/min",
+        # 配置连通性测试：每次会真实请求外部模型，防高频刷嵌入 Key 额度
+        "ai-config-test": "10/min",
+    },
     # 统一错误格式为 { "detail": "..." }（见 blog/exceptions.py）
     "EXCEPTION_HANDLER": "blog.exceptions.api_exception_handler",
 }

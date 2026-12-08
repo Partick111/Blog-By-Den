@@ -113,6 +113,8 @@ class AIChatView(APIView):
     """
 
     permission_classes = [IsAuthenticated]
+    # 每用户 30 次/分钟（限速配置见 settings REST_FRAMEWORK 的 ai-chat）
+    throttle_scope = "ai-chat"
     MAX_MESSAGE_LEN = 2000
 
     def post(self, request):
@@ -356,6 +358,8 @@ class AIConfigTestView(APIView):
     """
 
     permission_classes = [IsAuthenticated]
+    # 每用户 10 次/分钟：每次测试都会真实请求外部模型，防高频刷嵌入 Key 额度
+    throttle_scope = "ai-config-test"
 
     def post(self, request):
         kind = str(request.data.get("kind") or "llm")
