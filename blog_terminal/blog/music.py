@@ -20,7 +20,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .views import _require_superuser
+from .permissions import require_superuser
 
 # 允许的音频扩展名（与 vite.config.ts 的 music-dir 插件一致）
 AUDIO_EXTS = {".mp3", ".m4a", ".aac", ".ogg", ".oga", ".wav", ".flac"}
@@ -215,7 +215,7 @@ class MusicUploadView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
 
@@ -263,7 +263,7 @@ class MusicDeleteView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, filename: str):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
 

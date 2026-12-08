@@ -15,6 +15,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .assets import ABOUT_DIR, settle_blog_html
 from .models import AboutContent, LifeRecord, Project, ShareLink
 from .serializers import (
     AboutContentSerializer,
@@ -22,7 +23,7 @@ from .serializers import (
     ProjectSerializer,
     ShareLinkSerializer,
 )
-from .views import _require_superuser
+from .permissions import require_superuser
 
 # 文章分类固定三类：列表页分块归属（categories[0]）与发布弹窗下拉共用
 CATEGORIES = [
@@ -66,7 +67,7 @@ class ProjectListView(APIView):
         return Response(ProjectSerializer(Project.objects.all(), many=True).data)
 
     def post(self, request):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         serializer = ProjectSerializer(data=request.data)
@@ -85,7 +86,7 @@ class ProjectDetailView(APIView):
         return Project.objects.filter(pk=pk).first()
 
     def put(self, request, pk):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         project = self._find(pk)
@@ -97,7 +98,7 @@ class ProjectDetailView(APIView):
         return Response(serializer.data)
 
     def delete(self, request, pk):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         project = self._find(pk)
@@ -124,7 +125,7 @@ class LifeRecordListView(APIView):
         return Response(LifeRecordSerializer(LifeRecord.objects.all(), many=True).data)
 
     def post(self, request):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         serializer = LifeRecordSerializer(data=request.data)
@@ -143,7 +144,7 @@ class LifeRecordDetailView(APIView):
         return LifeRecord.objects.filter(pk=pk).first()
 
     def put(self, request, pk):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         record = self._find(pk)
@@ -155,7 +156,7 @@ class LifeRecordDetailView(APIView):
         return Response(serializer.data)
 
     def delete(self, request, pk):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         record = self._find(pk)
@@ -190,7 +191,7 @@ class ShareLinkListView(APIView):
         return Response(ShareLinkSerializer(ShareLink.objects.all(), many=True).data)
 
     def post(self, request):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         serializer = ShareLinkSerializer(data=request.data)
@@ -205,7 +206,7 @@ class ShareLinkDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, pk):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         link = ShareLink.objects.filter(pk=pk).first()
@@ -234,11 +235,14 @@ class AboutView(APIView):
         return Response(AboutContentSerializer(AboutContent.load()).data)
 
     def put(self, request):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         about = AboutContent.load()
-        serializer = AboutContentSerializer(about, data=request.data)
+        # 图片资产归位：编辑器插图移入 media/blogs/_about/（关于页无 slug）
+        payload = request.data.copy()
+        payload["html"] = settle_blog_html(str(payload.get("html") or ""), ABOUT_DIR)
+        serializer = AboutContentSerializer(about, data=payload)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data)

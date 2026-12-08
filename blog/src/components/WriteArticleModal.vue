@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Editor from '@tinymce/tinymce-vue'
+import { ImagePlus, Loader2, X } from 'lucide-vue-next'
 import { ragIndexArticle } from '@/api/ai'
-import { createArticle, getCategories } from '@/api/blog'
+import { createArticle, getCategories, uploadArticleImage } from '@/api/blog'
 import { htmlToPlainText } from '@/utils/article-text'
 import { useAuthStore } from '@/stores/auth'
 import { makeTinyMceInit } from '@/utils/tinymce'
@@ -23,10 +24,37 @@ const categories = ref<Category[]>([])
 
 const title = ref('')
 const category = ref('')
+/** 封面图 URL（可选）：先落临时区，发布时后端归位到文章目录 media/blogs/<slug>/ */
+const cover = ref('')
 const content = ref('')
 const error = ref('')
 const success = ref('')
 const submitting = ref(false)
+
+/* ---- 封面上传（与编辑器插图同一接口，仅博主） ---- */
+const coverInput = ref<HTMLInputElement | null>(null)
+const coverUploading = ref(false)
+
+function pickCover() {
+  if (coverUploading.value) return
+  coverInput.value?.click()
+}
+
+async function onCoverPicked(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  coverUploading.value = true
+  error.value = ''
+  try {
+    cover.value = await uploadArticleImage(file)
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '封面上传失败，请稍后重试'
+  } finally {
+    coverUploading.value = false
+  }
+}
 
 /** TinyMCE 自托管配置：见 utils/tinymce.ts */
 const init = makeTinyMceInit(340)
@@ -99,13 +127,15 @@ async function publishFlow(trimmedTitle: string, plainText: string) {
       title: trimmedTitle,
       category: category.value,
       content: content.value,
-      format: 'html'
+      format: 'html',
+      cover: cover.value || undefined
     })
     const articleTitle = article.config?.title || trimmedTitle
     emit('published', { slug: article.slug, title: articleTitle })
     title.value = ''
     category.value = ''
     content.value = ''
+    cover.value = ''
     // 同步 AI 知识库（RAG）：失败不阻塞发布结果，提示可稍后在设置中重建
     let ragNote = '，已同步到 AI 知识库'
     try {
@@ -183,6 +213,40 @@ async function publishFlow(trimmedTitle: string, plainText: string) {
               {{ item.name || item.slug }}
             </option>
           </select>
+        </div>
+
+        <div class="mb-3">
+          <span class="text-secondary mb-1 block text-xs">封面（可选）</span>
+          <div v-if="cover" class="group relative overflow-hidden rounded-2xl border">
+            <img :src="cover" alt="封面预览" class="h-32 w-full object-cover" />
+            <button
+              type="button"
+              class="absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100"
+              title="移除封面"
+              aria-label="移除封面"
+              @click="cover = ''"
+            >
+              <X :size="12" />
+            </button>
+          </div>
+          <button
+            v-else
+            type="button"
+            class="text-secondary hover:text-brand flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+            :disabled="coverUploading"
+            @click="pickCover"
+          >
+            <Loader2 v-if="coverUploading" :size="12" class="animate-spin" />
+            <ImagePlus v-else :size="12" />
+            {{ coverUploading ? '上传中…' : '上传封面图' }}
+          </button>
+          <input
+            ref="coverInput"
+            type="file"
+            accept=".jpg,.jpeg,.png,.webp,.gif,image/jpeg,image/png,image/webp,image/gif"
+            class="hidden"
+            @change="onCoverPicked"
+          />
         </div>
 
         <div class="mb-3">

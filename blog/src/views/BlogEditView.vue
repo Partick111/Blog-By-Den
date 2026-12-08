@@ -2,9 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Editor from '@tinymce/tinymce-vue'
-import { ArrowLeft, Save } from 'lucide-vue-next'
+import { ArrowLeft, ImagePlus, Loader2, Save, X } from 'lucide-vue-next'
 import { ragIndexArticle } from '@/api/ai'
-import { getBlogDetail, getCategories, updateArticle } from '@/api/blog'
+import { getBlogDetail, getCategories, updateArticle, uploadArticleImage } from '@/api/blog'
 import { apiErrorMessage } from '@/api/client'
 import { htmlToPlainText } from '@/utils/article-text'
 import { useAuthStore } from '@/stores/auth'
@@ -24,6 +24,8 @@ const loadError = ref('')
 
 const title = ref('')
 const category = ref('')
+/** 封面图 URL（可选）：新图先落临时区，保存时后端归位到 media/blogs/<slug>/ */
+const cover = ref('')
 const content = ref('')
 /** 原始发布日期：编辑不改变发布日期 */
 const date = ref('')
@@ -31,6 +33,31 @@ const date = ref('')
 const saving = ref(false)
 const saveError = ref('')
 const saveSuccess = ref('')
+
+/* ---- 封面上传（与编辑器插图同一接口，仅博主） ---- */
+const coverInput = ref<HTMLInputElement | null>(null)
+const coverUploading = ref(false)
+
+function pickCover() {
+  if (coverUploading.value) return
+  coverInput.value?.click()
+}
+
+async function onCoverPicked(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  coverUploading.value = true
+  saveError.value = ''
+  try {
+    cover.value = await uploadArticleImage(file)
+  } catch (err) {
+    saveError.value = err instanceof Error ? err.message : '封面上传失败，请稍后重试'
+  } finally {
+    coverUploading.value = false
+  }
+}
 
 /** TinyMCE 自托管配置：见 utils/tinymce.ts */
 const init = makeTinyMceInit(480, '编辑文章正文…')
@@ -44,6 +71,7 @@ onMounted(async () => {
     title.value = detail.config?.title || slug.value
     category.value = detail.config?.categories?.[0] || ''
     date.value = detail.config?.date || ''
+    cover.value = detail.config?.cover || ''
     // 编辑页统一用富文本：Markdown 正文先轻量转为 HTML；富文本直接载入原始 HTML
     content.value =
       detail.format === 'markdown' && typeof detail.raw === 'string'
@@ -102,6 +130,7 @@ async function saveFlow() {
       category: category.value,
       content: content.value,
       format: 'html',
+      cover: cover.value,
       date: date.value || undefined
     })
     // 同步 AI 知识库（RAG）：失败不阻塞保存结果，提示可稍后在设置中重建
@@ -202,6 +231,40 @@ function backToPost() {
             {{ item.name || item.slug }}
           </option>
         </select>
+      </div>
+
+      <div class="mb-3">
+        <span class="text-secondary mb-1 block text-xs">封面</span>
+        <div v-if="cover" class="group relative overflow-hidden rounded-2xl border">
+          <img :src="cover" alt="封面预览" class="h-36 w-full object-cover" />
+          <button
+            type="button"
+            class="absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100"
+            title="移除封面"
+            aria-label="移除封面"
+            @click="cover = ''"
+          >
+            <X :size="12" />
+          </button>
+        </div>
+        <button
+          v-else
+          type="button"
+          class="text-secondary hover:text-brand flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+          :disabled="coverUploading"
+          @click="pickCover"
+        >
+          <Loader2 v-if="coverUploading" :size="12" class="animate-spin" />
+          <ImagePlus v-else :size="12" />
+          {{ coverUploading ? '上传中…' : '上传封面图（可选）' }}
+        </button>
+        <input
+          ref="coverInput"
+          type="file"
+          accept=".jpg,.jpeg,.png,.webp,.gif,image/jpeg,image/png,image/webp,image/gif"
+          class="hidden"
+          @change="onCoverPicked"
+        />
       </div>
 
       <div class="mb-3">

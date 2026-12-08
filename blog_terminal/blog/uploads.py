@@ -27,8 +27,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .art import IMAGE_EXTS, IMAGE_EXTS_TEXT
+from .assets import DRAFT_DIR
 from .music import _safe_upload_name, _unique_name
-from .views import _require_superuser
+from .permissions import require_superuser
 
 
 def image_dir_root(dir_name: str) -> Path:
@@ -40,14 +41,15 @@ def image_url(dir_name: str, name: str) -> str:
 
 
 class ImageUploadView(APIView):
-    """图片上传基类：子类指定目录名与大小上限（settings 属性名）。"""
+    """图片上传基类：子类指定目录名、大小上限（settings 属性名）与可选二级目录。"""
 
     permission_classes = [IsAuthenticated]
     dir_setting = ""
     max_mb_setting = ""
+    sub_dir = ""
 
     def post(self, request):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
 
@@ -65,6 +67,8 @@ class ImageUploadView(APIView):
             return Response({"detail": f"文件过大（上限 {max_mb}MB）"}, status=413)
 
         dir_name = getattr(settings, self.dir_setting)
+        if self.sub_dir:
+            dir_name = f"{dir_name}/{self.sub_dir}"
         root = image_dir_root(dir_name)
         try:
             root.mkdir(parents=True, exist_ok=True)
@@ -89,7 +93,12 @@ class LifeImageUploadView(ImageUploadView):
 
 
 class BlogImageUploadView(ImageUploadView):
-    """POST /api/blogs/upload/ — 编辑器插图（文章正文 / 关于页，存 MEDIA_ROOT/blogs/）。"""
+    """POST /api/blogs/upload/ — 编辑器插图（文章正文 / 关于页）。
+
+    先落 media/blogs/_drafts/ 临时区；文章保存时由 assets.settle_blog_html
+    归位到 media/blogs/<slug>/（关于页归位到 _about/），库里只存最终 URL。
+    """
 
     dir_setting = "BLOGS_DIR"
     max_mb_setting = "BLOGS_UPLOAD_MAX_MB"
+    sub_dir = DRAFT_DIR

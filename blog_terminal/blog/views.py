@@ -27,7 +27,9 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from . import ai_graph, ai_rag
 from .ai_graph import make_llm, run_qa
+from .assets import remove_blog_folder, settle_blog_html, settle_blog_url
 from .models import AIConfig, Article, ArticleLike, ArticleStats, ChatThread
+from .permissions import require_superuser
 from .serializers import (
     ArticleDetailSerializer,
     ArticleListSerializer,
@@ -140,13 +142,6 @@ class AIChatView(APIView):
         return Response(result)
 
 
-def _require_superuser(request) -> Response | None:
-    """博主（超级管理员）权限校验；无权限时返回 403 响应"""
-    if not request.user.is_superuser:
-        return Response({"detail": "仅博主可操作"}, status=status.HTTP_403_FORBIDDEN)
-    return None
-
-
 class ArticleListCreateView(APIView):
     """GET /api/blogs/ 文章列表（关键词检索，游客可访问）
     POST /api/blogs/ 发布文章（仅博主）
@@ -186,7 +181,7 @@ class ArticleListCreateView(APIView):
         return Response(ArticleListSerializer(qs[:limit], many=True).data)
 
     def post(self, request):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         serializer = ArticleWriteSerializer(data=request.data)
@@ -204,16 +199,20 @@ class ArticleListCreateView(APIView):
             taken = set(Article.objects.values_list("slug", flat=True))
             slug = make_slug(data["title"], taken)
 
+        # 图片资产归位：正文 / 封面引用的本站图移入 media/blogs/<slug>/，库里只存最终 URL
+        content = settle_blog_html(data["content"], slug)
+        cover = settle_blog_url(str(data.get("cover") or "").strip(), slug)
+
         article = Article.objects.create(
             slug=slug,
             title=data["title"],
             summary=str(data.get("summary") or "").strip()
-            or make_summary(data["content"], fmt),
-            content=data["content"],
+            or make_summary(content, fmt),
+            content=content,
             format=fmt,
             categories=[data["category"]],
             tags=data.get("tags") or [],
-            cover=str(data.get("cover") or "").strip(),
+            cover=cover,
             date=data.get("date") or timezone.localdate(),
             author=request.user,
         )
@@ -248,7 +247,7 @@ class ArticleDetailView(APIView):
         return Response(ArticleDetailSerializer(article).data)
 
     def put(self, request, slug):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         article = self._find(slug)
@@ -263,14 +262,17 @@ class ArticleDetailView(APIView):
         fmt = data.get("format", article.format)
 
         article.title = data["title"]
-        article.content = data["content"]
+        # 图片资产归位（幂等）：新插入的图移入 media/blogs/<slug>/ 并重写 URL
+        article.content = settle_blog_html(data["content"], article.slug)
         article.format = fmt
         article.categories = [data["category"]]
         article.summary = str(data.get("summary") or "").strip() or make_summary(
-            data["content"], fmt
+            article.content, fmt
         )
         if "cover" in data:
-            article.cover = str(data.get("cover") or "").strip()
+            article.cover = settle_blog_url(
+                str(data.get("cover") or "").strip(), article.slug
+            )
         if "tags" in data:
             article.tags = data.get("tags") or []
         if data.get("date"):
@@ -279,7 +281,7 @@ class ArticleDetailView(APIView):
         return Response(ArticleDetailSerializer(article).data)
 
     def delete(self, request, slug):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         article = self._find(slug)
@@ -292,6 +294,8 @@ class ArticleDetailView(APIView):
         # 避免孤儿数据被将来 slug 相同的文章继承
         ArticleStats.objects.filter(slug=slug).delete()
         ArticleLike.objects.filter(slug=slug).delete()
+        # 图片目录 media/blogs/<slug>/ 随文章一并删除（_drafts / _about 不受影响）
+        remove_blog_folder(slug)
         return Response({"ok": True, "slug": slug})
 
 
@@ -401,7 +405,7 @@ class AIRagIndexView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         slug = str(request.data.get("slug") or "").strip()
@@ -425,7 +429,7 @@ class AIRagDeleteView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         slug = str(request.data.get("slug") or "").strip()
@@ -447,7 +451,7 @@ class AIRagRebuildView(APIView):
     MAX_ARTICLES = 500
 
     def post(self, request):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
         articles = request.data.get("articles")

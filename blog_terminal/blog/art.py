@@ -22,7 +22,7 @@ from rest_framework.views import APIView
 
 from .models import ArtCover
 from .music import _safe_upload_name, _unique_name
-from .views import _require_superuser
+from .permissions import require_superuser
 
 # 允许的图片扩展名（不含 svg：SVG 可内嵌脚本，静态直出存在 XSS 风险）
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
@@ -81,7 +81,7 @@ class ArtUploadView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
 
@@ -119,7 +119,7 @@ class ArtDeleteView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, filename: str):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
 
@@ -159,7 +159,7 @@ class ArtCoverView(APIView):
         return Response({"url": ArtCover.load().image_url})
 
     def put(self, request):
-        denied = _require_superuser(request)
+        denied = require_superuser(request)
         if denied:
             return denied
 
