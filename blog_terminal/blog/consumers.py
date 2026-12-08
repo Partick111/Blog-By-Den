@@ -16,10 +16,13 @@
 """
 
 import logging
+import time
 import uuid
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
+from django.conf import settings
+from django.core.cache import cache
 
 from . import ai_graph, ai_rag
 from .models import ChatThread
@@ -28,6 +31,24 @@ logger = logging.getLogger(__name__)
 
 # 会话标题长度（取自首条用户消息）
 THREAD_TITLE_MAX = 30
+
+
+def _rate_limited(user_id) -> bool:
+    """消息频率限流（滑动窗口）：返回 True 表示本条应被拒绝
+
+    计数存 Django cache，按用户而非连接共享：开多条 WS 连接也无法绕过。
+    参数见 settings.AI_WS_RATE_LIMIT / AI_WS_RATE_WINDOW（默认 20 条/60 秒）。
+    """
+    key = f"ai_ws_rate:{user_id}"
+    now = time.time()
+    stamps = [t for t in (cache.get(key) or []) if now - t < settings.AI_WS_RATE_WINDOW]
+    if len(stamps) >= settings.AI_WS_RATE_LIMIT:
+        # 超限：刷新 TTL，窗口内记录继续保留以供统计
+        cache.set(key, stamps, settings.AI_WS_RATE_WINDOW)
+        return True
+    stamps.append(now)
+    cache.set(key, stamps, settings.AI_WS_RATE_WINDOW)
+    return False
 
 
 class AIChatConsumer(AsyncJsonWebsocketConsumer):
@@ -46,6 +67,10 @@ class AIChatConsumer(AsyncJsonWebsocketConsumer):
 
     async def receive_json(self, content, **kwargs):
         if content.get("type") != "chat":
+            return
+        # 用户级频率限流：优先于 _busy 判断，高频刷的消息不再入队处理
+        if _rate_limited(self.scope["user"].pk):
+            await self.send_json({"type": "error", "detail": "发送太频繁，请稍后再试"})
             return
         if self._busy:
             await self.send_json({"type": "error", "detail": "上一条消息还在处理中，请稍候"})

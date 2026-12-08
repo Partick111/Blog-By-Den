@@ -270,6 +270,10 @@ AI_RAG_CHUNK_SIZE = env.int("AI_RAG_CHUNK_SIZE", default=500)
 AI_RAG_CHUNK_OVERLAP = env.int("AI_RAG_CHUNK_OVERLAP", default=80)
 # 检索返回条数（混合检索融合后取前 N 条作为上下文）
 AI_RAG_TOP_K = env.int("AI_RAG_TOP_K", default=4)
+# WebSocket AI 聊天消息限流：每用户在窗口秒数内最多 N 条（多条连接共用计数，
+# 防止开多连接绕过单连接串行高频刷；超限消息被拒绝并提示稍后再试）
+AI_WS_RATE_LIMIT = env.int("AI_WS_RATE_LIMIT", default=20)
+AI_WS_RATE_WINDOW = env.int("AI_WS_RATE_WINDOW", default=60)
 # 固定嵌入模型（全站统一，用户不可配置）：openai:text-embedding-3-small（1536 维，经 acedata 代理）
 # 凭证与参数统一放 blog_terminal/.env（模板见 .env.example），代码中不再保留明文 Key；
 # 未配置 AI_EMBED_API_KEY 时仅 AI 问答与知识库管理不可用，浏览 / 登录等功能不受影响。
