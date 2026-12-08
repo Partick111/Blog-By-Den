@@ -40,3 +40,6 @@ blog_terminal/.rag_embed_meta.json
 .vscode/
 .DS_Store
 Thumbs.db
+
+# 根目录临时截图（勿入库）
+微信图片_*.png
