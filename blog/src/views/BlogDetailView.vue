@@ -59,6 +59,11 @@ async function loadStats() {
   }
 }
 
+/** 侧栏点赞后同步底部点赞数（LikeButton → BlogSidebar → 本页） */
+function onLikeChange(stats: { likes: number }) {
+  likes.value = stats.likes
+}
+
 const title = computed(() => post.value?.config?.title || slug.value)
 const dateStr = computed(() =>
   post.value?.config?.date ? dayjs(post.value.config.date).format('YYYY年 M月 D日') : ''
@@ -215,6 +220,7 @@ function onContentClick(e: MouseEvent) {
       :summary="summary || undefined"
       :toc="post.toc"
       :slug="slug"
+      @like-change="onLikeChange"
     />
 
     <!-- 移动端 TOC / 点赞 -->

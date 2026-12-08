@@ -12,6 +12,11 @@ defineProps<{
   slug?: string
 }>()
 
+/** 转发点赞变化：LikeButton 在侧栏内，底部统计在详情页 */
+const emit = defineEmits<{
+  'like-change': [stats: { likes: number; liked: boolean }]
+}>()
+
 const config = useConfigStore()
 </script>
 
@@ -36,7 +41,7 @@ const config = useConfigStore()
 
     <BlogToc :toc="toc" />
 
-    <LikeButton :slug="slug" :delay="2200" />
+    <LikeButton :slug="slug" :delay="2200" @change="emit('like-change', $event)" />
 
     <ScrollTopButton :delay="2400" />
   </div>

@@ -30,6 +30,11 @@ const props = withDefaults(
   }
 )
 
+const emit = defineEmits<{
+  /** 点赞总数 / 当前用户点赞态变化（供父级同步底部统计） */
+  change: [stats: { likes: number; liked: boolean }]
+}>()
+
 const auth = useAuthStore()
 
 const liked = ref(false)
@@ -66,6 +71,7 @@ async function syncStats() {
     const stats = await fetchArticleStats(props.slug)
     count.value = stats.likes
     liked.value = stats.liked
+    emit('change', { likes: stats.likes, liked: stats.liked })
   } catch {
     /* 统计接口不可用：保持缺省展示，不影响页面其余功能 */
   }
@@ -106,6 +112,7 @@ async function submitLike() {
     const stats = await likeArticle(props.slug)
     count.value = stats.likes
     liked.value = stats.liked
+    emit('change', { likes: stats.likes, liked: stats.liked })
     if (stats.liked) {
       justLiked.value = true
       particles.value = Array.from({ length: 6 }, (_, i) => ({
