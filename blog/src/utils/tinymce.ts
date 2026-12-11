@@ -45,6 +45,9 @@ export function makeTinyMceInit(height = 340, placeholder = '在这里写下文�
     plugins: 'lists link code table image preview fullscreen',
     toolbar:
       'undo redo | blocks fontsize | bold italic underline forecolor | bullist numlist | link image table | code preview fullscreen',
+    // TinyMCE 7 默认 block 下拉不含代码块；显式补充「预格式化」(pre)，
+    // 选中代码行后选它即可转为 <pre>，保存后渲染端 shiki 接管高亮
+    block_formats: '正文=p; 标题 1=h1; 标题 2=h2; 标题 3=h3; 标题 4=h4; 预格式化=pre; 引用=blockquote',
     // 写文章弹窗宽度有限：工具栏按钮换行展示，避免颜色 / 全屏被收进「…」溢出菜单
     toolbar_mode: 'wrap',
     // 字号下拉：统一 px（与站内排版单位一致），不使用 Word 的 pt
