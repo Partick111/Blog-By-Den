@@ -14,7 +14,7 @@
 import { API_BASE, request } from './client'
 import { readStoredToken } from '@/utils/auth-storage'
 import { renderMarkdown, enhanceHtmlContent } from '@/utils/markdown'
-import type { BlogIndexItem, BlogPost, BlogConfig, Category } from '@/types/blog'
+import type { ArticleStatus, BlogIndexItem, BlogPost, BlogConfig, Category } from '@/types/blog'
 
 /** 详情接口响应（config 与前端 BlogConfig 对齐） */
 interface ArticlePayload {
@@ -55,6 +55,8 @@ export interface ArticleWriteInput {
   category: string
   content: string
   format?: ArticleFormat
+  /** 文章状态：draft 存草稿（不对外展示）、published 发布；缺省 published */
+  status?: ArticleStatus
   /** 发布日期 YYYY-MM-DD；编辑时缺省保留原值，发布时缺省取当天 */
   date?: string
   summary?: string
@@ -88,6 +90,35 @@ export function deleteArticle(slug: string) {
     url: `/blogs/${slug}/`,
     method: 'DELETE',
     timeout: 20000
+  })
+}
+
+/** 草稿列表（仅博主）：按更新时间倒序 */
+export async function getDraftList(): Promise<BlogIndexItem[]> {
+  const data = await request<BlogIndexItem[]>({
+    url: '/blogs/',
+    method: 'GET',
+    params: { status: 'draft' }
+  })
+  return Array.isArray(data) ? data : []
+}
+
+/** 已发布文章列表（仅博主，文章管理弹窗用）：按发布日期倒序 */
+export async function getPublishedList(): Promise<BlogIndexItem[]> {
+  const data = await request<BlogIndexItem[]>({
+    url: '/blogs/',
+    method: 'GET',
+    params: { status: 'published', limit: 200 }
+  })
+  return Array.isArray(data) ? data : []
+}
+
+/** 发布草稿（仅博主）：status → published，返回发布后的详情 */
+export function publishArticle(slug: string) {
+  return request<ArticlePayload>({
+    url: `/blogs/${slug}/publish/`,
+    method: 'POST',
+    timeout: 30000
   })
 }
 

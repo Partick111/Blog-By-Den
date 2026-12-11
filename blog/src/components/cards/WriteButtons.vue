@@ -2,18 +2,24 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import HomeDraggableLayer from '@/components/HomeDraggableLayer.vue'
 import WriteArticleModal from '@/components/WriteArticleModal.vue'
+import ArticleManageModal from '@/components/ArticleManageModal.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useConfigStore } from '@/stores/config'
 import { useAuthStore } from '@/stores/auth'
 import { CARD_SPACING } from '@/consts'
+import type { BlogPost } from '@/types/blog'
 
 const center = useCenter()
 const config = useConfigStore()
 const auth = useAuthStore()
 const cs = computed(() => config.cardStyles)
 
-/* ---- 写文章弹窗 ---- */
+/* ---- 写文章弹窗（新建 / 草稿编辑两种模式） ---- */
 const showWrite = ref(false)
+/** 文章管理弹窗 */
+const showManage = ref(false)
+/** 编辑模式载入的草稿详情（null = 新建） */
+const editingPost = ref<BlogPost | null>(null)
 const publishedTip = ref('')
 let tipTimer: number | null = null
 
@@ -32,17 +38,38 @@ const y = computed(
 )
 
 function goWrite() {
+  editingPost.value = null
   showWrite.value = true
 }
 
-function onPublished(article: { slug: string; title: string }) {
-  const name = article.title.length > 10 ? `${article.title.slice(0, 10)}…` : article.title
-  publishedTip.value = `已发布《${name}》`
+function goManage() {
+  showManage.value = true
+}
+
+/** 文章管理「继续编辑」：关闭管理弹窗，以编辑模式打开写文章弹窗 */
+function onManageEdit(post: BlogPost) {
+  showManage.value = false
+  editingPost.value = post
+  showWrite.value = true
+}
+
+function showTip(message: string) {
   if (tipTimer !== null) window.clearTimeout(tipTimer)
+  publishedTip.value = message
   tipTimer = window.setTimeout(() => {
     publishedTip.value = ''
     tipTimer = null
   }, 4000)
+}
+
+function onPublished(article: { slug: string; title: string }) {
+  const name = article.title.length > 10 ? `${article.title.slice(0, 10)}…` : article.title
+  showTip(`已发布《${name}》`)
+}
+
+function onSaved(article: { slug: string; title: string }) {
+  const name = article.title.length > 10 ? `${article.title.slice(0, 10)}…` : article.title
+  showTip(`已存草稿《${name}》`)
 }
 
 onBeforeUnmount(() => {
@@ -61,12 +88,19 @@ onBeforeUnmount(() => {
     :height="styles.height"
     :order="styles.order"
   >
-    <div class="relative flex h-full w-full items-center rounded-xl p-3">
+    <div class="relative flex h-full w-full items-center gap-2 rounded-xl p-3">
       <button
         class="brand-btn font-averia flex items-center gap-2 text-lg text-white transition-transform hover:scale-105"
         @click="goWrite"
       >
         写文章
+      </button>
+      <button
+        class="text-secondary hover:text-primary font-averia flex items-center gap-2 rounded-xl border px-3 text-base transition-colors"
+        title="管理草稿与已发布文章"
+        @click="goManage"
+      >
+        文章管理
       </button>
       <span
         v-if="publishedTip"
@@ -77,5 +111,6 @@ onBeforeUnmount(() => {
     </div>
   </HomeDraggableLayer>
 
-  <WriteArticleModal v-model="showWrite" @published="onPublished" />
+  <WriteArticleModal v-model="showWrite" :edit-post="editingPost" @published="onPublished" @saved="onSaved" />
+  <ArticleManageModal v-model="showManage" @edit="onManageEdit" />
 </template>

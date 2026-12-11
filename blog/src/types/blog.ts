@@ -1,3 +1,6 @@
+/** 文章状态：草稿不对外展示，发布后才公开 */
+export type ArticleStatus = 'draft' | 'published'
+
 /** 博客文章摘要（列表 / 卡片使用） */
 export interface BlogIndexItem {
   slug: string
@@ -7,6 +10,10 @@ export interface BlogIndexItem {
   summary?: string
   tags?: string[]
   categories?: string[]
+  /** 文章状态（列表接口返回；缺省视为已发布） */
+  status?: ArticleStatus
+  /** 更新时间（列表接口返回，草稿管理展示用） */
+  updated_at?: string
   /** 浏览量（由统计接口填充；获取失败时缺省，列表不展示统计） */
   views?: number
   /** 点赞数（由统计接口填充；获取失败时缺省，列表不展示统计） */

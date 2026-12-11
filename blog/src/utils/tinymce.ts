@@ -42,9 +42,13 @@ export function makeTinyMceInit(height = 340, placeholder = '在这里写下文�
     height,
     menubar: false,
     statusbar: true,
-    plugins: 'lists link code table image preview',
+    plugins: 'lists link code table image preview fullscreen',
     toolbar:
-      'undo redo | blocks | bold italic underline | bullist numlist | link image table | code preview',
+      'undo redo | blocks fontsize | bold italic underline forecolor | bullist numlist | link image table | code preview fullscreen',
+    // 写文章弹窗宽度有限：工具栏按钮换行展示，避免颜色 / 全屏被收进「…」溢出菜单
+    toolbar_mode: 'wrap',
+    // 字号下拉：统一 px（与站内排版单位一致），不使用 Word 的 pt
+    fontsize_formats: '12px 14px 16px 18px 20px 24px 32px',
     placeholder,
     // 根相对 URL（/media/...、/images/...）原样保存，不转成 http://域名 绝对地址，换域名不坏图
     convert_urls: false,

@@ -29,12 +29,27 @@ class Article(models.Model):
         (FORMAT_MARKDOWN, "Markdown"),
     ]
 
+    STATUS_DRAFT = "draft"
+    STATUS_PUBLISHED = "published"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "草稿"),
+        (STATUS_PUBLISHED, "已发布"),
+    ]
+
     slug = models.SlugField("文章标识", max_length=200, unique=True)
     title = models.CharField("标题", max_length=120)
     summary = models.CharField("摘要", max_length=300, blank=True, default="")
     content = models.TextField("正文")
     format = models.CharField(
         "正文格式", max_length=20, choices=FORMAT_CHOICES, default=FORMAT_HTML
+    )
+    status = models.CharField(
+        "状态",
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default=STATUS_PUBLISHED,
+        db_index=True,
+        help_text="草稿不对外展示（列表/搜索/详情均不可见），发布后才公开",
     )
     categories = models.JSONField("分类", default=list, blank=True)
     tags = models.JSONField("标签", default=list, blank=True)

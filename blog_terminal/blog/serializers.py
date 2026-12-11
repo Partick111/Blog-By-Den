@@ -62,13 +62,27 @@ class RegisterSerializer(serializers.Serializer):
 
 
 class ArticleListSerializer(serializers.ModelSerializer):
-    """列表项：与前端 BlogIndexItem 字段对齐（不含正文，减小响应体积）"""
+    """列表项：与前端 BlogIndexItem 字段对齐（不含正文，减小响应体积）
+
+    updated_at 供文章管理弹窗展示草稿更新时间。
+    """
 
     date = serializers.DateField(format="%Y-%m-%d")
+    updated_at = serializers.DateTimeField(format="%Y-%m-%d %H:%M", read_only=True)
 
     class Meta:
         model = Article
-        fields = ("slug", "title", "date", "cover", "summary", "categories", "tags")
+        fields = (
+            "slug",
+            "title",
+            "date",
+            "updated_at",
+            "cover",
+            "summary",
+            "categories",
+            "tags",
+            "status",
+        )
 
 
 class ArticleDetailSerializer(serializers.ModelSerializer):
@@ -92,8 +106,10 @@ class ArticleDetailSerializer(serializers.ModelSerializer):
 
 
 class ArticleWriteSerializer(serializers.Serializer):
-    """发布 / 编辑入参：title / category / content 必填，其余可选
+    """发布 / 编辑入参：title 必填，其余按状态区分
 
+    - published（默认）：category / content 必填（保持原发布语义）；
+    - draft 草稿：仅 title 必填，正文 / 分类 / 封面 / 摘要均可为空；
     - category 为单个分类 slug（对应 categories[0]）；
     - format 缺省 html（富文本编辑器提交）；markdown 用于接口/脚本写入；
     - slug 缺省时由标题自动生成（纯中文标题退化为时间戳 slug）。
@@ -107,16 +123,22 @@ class ArticleWriteSerializer(serializers.Serializer):
     category = serializers.CharField(
         max_length=50,
         trim_whitespace=True,
-        error_messages={"blank": "请选择所属分类", "required": "请选择所属分类"},
+        required=False,
+        allow_blank=True,
     )
     content = serializers.CharField(
         trim_whitespace=False,
-        error_messages={"blank": "请填写文章正文", "required": "请填写文章正文"},
+        required=False,
+        allow_blank=True,
     )
     format = serializers.ChoiceField(
         choices=[Article.FORMAT_HTML, Article.FORMAT_MARKDOWN],
         required=False,
         default=Article.FORMAT_HTML,
+    )
+    status = serializers.ChoiceField(
+        choices=[Article.STATUS_DRAFT, Article.STATUS_PUBLISHED],
+        required=False,
     )
     slug = serializers.SlugField(max_length=200, required=False, allow_blank=True)
     summary = serializers.CharField(max_length=300, required=False, allow_blank=True)
@@ -125,9 +147,14 @@ class ArticleWriteSerializer(serializers.Serializer):
     date = serializers.DateField(required=False)
 
     def validate(self, attrs: dict) -> dict:
-        # 富文本提交需剥离标签后确认非空，避免「只有空段落」的正文入库
-        if not plain_text(attrs["content"], attrs.get("format", Article.FORMAT_HTML)):
+        # 编辑路径未显式传 status 时按 published 校验（保持原发布/编辑语义）
+        if attrs.get("status") == Article.STATUS_DRAFT:
+            return attrs
+        # 发布 / 编辑已发布内容：正文与分类必填（富文本需剥离标签后确认非空）
+        if not plain_text(attrs.get("content", ""), attrs.get("format", Article.FORMAT_HTML)):
             raise serializers.ValidationError({"content": "请填写文章正文"})
+        if not str(attrs.get("category", "")).strip():
+            raise serializers.ValidationError({"category": "请选择所属分类"})
         return attrs
 
 

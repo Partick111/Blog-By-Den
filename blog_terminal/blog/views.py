@@ -144,15 +144,17 @@ class AIChatView(APIView):
 
 class ArticleListCreateView(APIView):
     """GET /api/blogs/ 文章列表（关键词检索，游客可访问）
-    POST /api/blogs/ 发布文章（仅博主）
+    POST /api/blogs/ 发布 / 保存草稿（仅博主）
 
     GET 参数：
     - q：标题 / 摘要 / slug 关键词（后端检索，MySQL 默认不区分大小写）
     - limit：返回条数上限（默认 200，最大 200）
-    响应：[{ slug, title, date, cover, summary, categories, tags }]（按日期倒序）
+    - status：缺省仅返回已发布文章；draft 仅草稿（仅博主）；all 全部（仅博主）
+    响应：[{ slug, title, date, cover, summary, categories, tags, status }]（按日期倒序）
 
     说明：搜索下沉到数据库后，前端不再在内存里做标题/摘要匹配；
     分类分块仍由前端按 categories[0] 分组（数据量小，无需后端聚合）。
+    草稿对游客完全不可见（列表 / 搜索 / 详情均不可读）。
     """
 
     MAX_LIST = 200
@@ -170,7 +172,25 @@ class ArticleListCreateView(APIView):
             limit = self.MAX_LIST
         limit = max(1, min(limit, self.MAX_LIST))
 
+        is_superuser = bool(request.user.is_authenticated and request.user.is_superuser)
+        status_param = str(request.query_params.get("status") or "").strip().lower()
+
         qs = Article.objects.all()
+        if status_param == "draft":
+            # 草稿列表仅博主可读
+            if not is_superuser:
+                return Response(
+                    {"detail": "仅博主可查看草稿"}, status=status.HTTP_403_FORBIDDEN
+                )
+            qs = qs.filter(status=Article.STATUS_DRAFT).order_by("-updated_at")
+        elif status_param == "all":
+            if not is_superuser:
+                return Response(
+                    {"detail": "仅博主可查看全部文章"}, status=status.HTTP_403_FORBIDDEN
+                )
+        else:
+            qs = qs.filter(status=Article.STATUS_PUBLISHED)
+
         keyword = str(request.query_params.get("q") or "").strip()
         if keyword:
             qs = qs.filter(
@@ -188,6 +208,7 @@ class ArticleListCreateView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         fmt = data.get("format", Article.FORMAT_HTML)
+        article_status = data.get("status", Article.STATUS_PUBLISHED)
 
         slug = str(data.get("slug") or "").strip()
         if slug:
@@ -200,17 +221,22 @@ class ArticleListCreateView(APIView):
             slug = make_slug(data["title"], taken)
 
         # 图片资产归位：正文 / 封面引用的本站图移入 media/blogs/<slug>/，库里只存最终 URL
-        content = settle_blog_html(data["content"], slug)
+        content = settle_blog_html(data.get("content") or "", slug)
         cover = settle_blog_url(str(data.get("cover") or "").strip(), slug)
+
+        # 草稿正文可为空，摘要保持为空；发布时才从正文自动截取
+        summary = str(data.get("summary") or "").strip()
+        if not summary and article_status != Article.STATUS_DRAFT:
+            summary = make_summary(content, fmt)
 
         article = Article.objects.create(
             slug=slug,
             title=data["title"],
-            summary=str(data.get("summary") or "").strip()
-            or make_summary(content, fmt),
+            summary=summary,
             content=content,
             format=fmt,
-            categories=[data["category"]],
+            status=article_status,
+            categories=[data["category"]] if data.get("category") else [],
             tags=data.get("tags") or [],
             cover=cover,
             date=data.get("date") or timezone.localdate(),
@@ -224,8 +250,9 @@ class ArticleListCreateView(APIView):
 class ArticleDetailView(APIView):
     """GET/PUT/DELETE /api/blogs/<slug>/ 文章详情 / 编辑 / 删除
 
-    GET：游客可读（返回 config + content + format，渲染统一在前端）；
-    PUT：博主编辑（全量提交 title / category / content，date 缺省保留原值）；
+    GET：已发布文章游客可读；草稿仅博主可读（游客 404）；
+    PUT：博主编辑（全量提交 title / category / content，date 缺省保留原值；
+         未显式传 status 时沿用文章当前状态——草稿编辑不强制正文/分类）；
     DELETE：博主删除（物理删除，并级联清理该 slug 的统计与点赞记录）。
     """
 
@@ -240,7 +267,11 @@ class ArticleDetailView(APIView):
 
     def get(self, request, slug):
         article = self._find(slug)
-        if article is None:
+        # 草稿对外完全隐藏：非博主一律 404（与不存在不可区分）
+        if article is None or (
+            article.status == Article.STATUS_DRAFT
+            and not (request.user.is_authenticated and request.user.is_superuser)
+        ):
             return Response(
                 {"detail": "文章不存在或已被删除"}, status=status.HTTP_404_NOT_FOUND
             )
@@ -256,19 +287,26 @@ class ArticleDetailView(APIView):
                 {"detail": "文章不存在或已被删除"}, status=status.HTTP_404_NOT_FOUND
             )
 
-        serializer = ArticleWriteSerializer(data=request.data)
+        # 未显式传 status 时沿用当前状态：草稿编辑不强制正文/分类必填
+        payload = request.data
+        if "status" not in payload:
+            payload = {**payload, "status": article.status}
+        serializer = ArticleWriteSerializer(data=payload)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         fmt = data.get("format", article.format)
+        next_status = data.get("status", article.status)
 
         article.title = data["title"]
         # 图片资产归位（幂等）：新插入的图移入 media/blogs/<slug>/ 并重写 URL
-        article.content = settle_blog_html(data["content"], article.slug)
+        article.content = settle_blog_html(data.get("content") or "", article.slug)
         article.format = fmt
-        article.categories = [data["category"]]
-        article.summary = str(data.get("summary") or "").strip() or make_summary(
-            article.content, fmt
-        )
+        article.status = next_status
+        article.categories = [data["category"]] if data.get("category") else []
+        summary = str(data.get("summary") or "").strip()
+        if not summary and next_status != Article.STATUS_DRAFT:
+            summary = make_summary(article.content, fmt)
+        article.summary = summary
         if "cover" in data:
             article.cover = settle_blog_url(
                 str(data.get("cover") or "").strip(), article.slug
@@ -297,6 +335,33 @@ class ArticleDetailView(APIView):
         # 图片目录 media/blogs/<slug>/ 随文章一并删除（_drafts / _about 不受影响）
         remove_blog_folder(slug)
         return Response({"ok": True, "slug": slug})
+
+
+class ArticlePublishView(APIView):
+    """POST /api/blogs/<slug>/publish/ 发布草稿（仅博主）
+
+    - 草稿 status → published；已发布的文章重复调用幂等（直接返回当前详情）；
+    - 摘要为空时补生成（取正文开头）；日期保留草稿创建时填写值，需改期请走编辑接口；
+    - AI 知识库同步由前端在发布成功后调用 /api/ai/rag/index/，后端不感知。
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, slug):
+        denied = require_superuser(request)
+        if denied:
+            return denied
+        article = Article.objects.filter(slug=slug).first()
+        if article is None:
+            return Response(
+                {"detail": "文章不存在或已被删除"}, status=status.HTTP_404_NOT_FOUND
+            )
+        if article.status != Article.STATUS_PUBLISHED:
+            article.status = Article.STATUS_PUBLISHED
+            if not article.summary:
+                article.summary = make_summary(article.content, article.format)
+            article.save()
+        return Response(ArticleDetailSerializer(article).data)
 
 
 class AIConfigView(APIView):

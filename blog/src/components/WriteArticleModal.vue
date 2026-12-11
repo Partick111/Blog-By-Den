@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Editor from '@tinymce/tinymce-vue'
 import { ImagePlus, Loader2, Sparkles, X } from 'lucide-vue-next'
 import { ragIndexArticle, summarizeArticle } from '@/api/ai'
-import { createArticle, getCategories, uploadArticleImage } from '@/api/blog'
+import { createArticle, getCategories, updateArticle, uploadArticleImage } from '@/api/blog'
 import { htmlToPlainText } from '@/utils/article-text'
 import { useAuthStore } from '@/stores/auth'
 import { makeTinyMceInit } from '@/utils/tinymce'
-import type { Category } from '@/types/blog'
+import type { BlogPost, Category } from '@/types/blog'
 
 /** 发布成功事件：携带服务端生成的 slug 与标题（用于首页提示） */
 export interface PublishedArticle {
@@ -15,8 +15,17 @@ export interface PublishedArticle {
   title: string
 }
 
+const props = defineProps<{
+  /** 编辑模式：传入待编辑的文章详情（草稿继续编辑），缺省为新建文章 */
+  editPost?: BlogPost | null
+}>()
+
 const visible = defineModel<boolean>({ default: false })
-const emit = defineEmits<{ published: [article: PublishedArticle] }>()
+const emit = defineEmits<{
+  published: [article: PublishedArticle]
+  /** 草稿保存成功（父级据此刷新文章管理列表） */
+  saved: [article: PublishedArticle]
+}>()
 
 const auth = useAuthStore()
 /** 分类下拉：来自后端（与文章列表同源） */
@@ -33,6 +42,11 @@ const summarizing = ref(false)
 const error = ref('')
 const success = ref('')
 const submitting = ref(false)
+/** 当前为草稿保存中（与发布互斥置灰） */
+const savingDraft = ref(false)
+
+/** 编辑模式（从文章管理「继续编辑」进入） */
+const isEdit = computed(() => !!props.editPost)
 
 /* ---- 封面上传（与编辑器插图同一接口，仅博主） ---- */
 const coverInput = ref<HTMLInputElement | null>(null)
@@ -82,9 +96,16 @@ async function generateSummary() {
 }
 
 watch(visible, isOpen => {
-  if (isOpen) {
-    error.value = ''
-    success.value = ''
+  if (!isOpen) return
+  error.value = ''
+  success.value = ''
+  // 编辑模式：预填草稿全部字段（新建模式保持用户上次未提交的内容）
+  if (props.editPost) {
+    title.value = props.editPost.config?.title ?? ''
+    category.value = props.editPost.config?.categories?.[0] ?? ''
+    cover.value = props.editPost.config?.cover ?? ''
+    summary.value = props.editPost.config?.summary ?? ''
+    content.value = props.editPost.raw ?? props.editPost.html ?? ''
   }
 })
 
@@ -142,24 +163,81 @@ function publish() {
   void publishFlow(trimmedTitle, plainText)
 }
 
-/** 发布流程：服务端入库 → 同步 AI 知识库（RAG）→ 提示并延时关闭 */
-async function publishFlow(trimmedTitle: string, plainText: string) {
+/** 存草稿：仅标题必填（正文 / 分类可空），不对外展示、不同步 AI 知识库 */
+function saveDraft() {
+  const trimmedTitle = title.value.trim()
+
+  error.value = ''
+  success.value = ''
+
+  if (!auth.isSuperuser) {
+    error.value = '无权限：仅博主可保存草稿'
+    return
+  }
+  if (!trimmedTitle) {
+    error.value = '请填写文章标题'
+    return
+  }
+
+  savingDraft.value = true
+  void saveDraftFlow(trimmedTitle)
+}
+
+async function saveDraftFlow(trimmedTitle: string) {
   try {
-    const article = await createArticle({
+    const input = {
       title: trimmedTitle,
       category: category.value,
       content: content.value,
-      format: 'html',
+      format: (props.editPost?.format ?? 'html') as 'html' | 'markdown',
+      status: 'draft' as const,
       summary: summary.value.trim() || undefined,
       cover: cover.value || undefined
-    })
+    }
+    const article = props.editPost
+      ? await updateArticle(props.editPost.slug, input)
+      : await createArticle(input)
+    const articleTitle = article.config?.title || trimmedTitle
+    emit('saved', { slug: article.slug, title: articleTitle })
+    if (!isEdit.value) resetForm()
+    success.value = `《${articleTitle}》已存为草稿，可在文章管理中继续编辑`
+    window.setTimeout(() => {
+      visible.value = false
+    }, 1500)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '保存草稿失败，请稍后重试'
+  } finally {
+    savingDraft.value = false
+  }
+}
+
+function resetForm() {
+  title.value = ''
+  category.value = ''
+  content.value = ''
+  cover.value = ''
+  summary.value = ''
+}
+
+/** 发布流程：服务端入库 → 同步 AI 知识库（RAG）→ 提示并延时关闭 */
+async function publishFlow(trimmedTitle: string, plainText: string) {
+  try {
+    const input = {
+      title: trimmedTitle,
+      category: category.value,
+      content: content.value,
+      format: (props.editPost?.format ?? 'html') as 'html' | 'markdown',
+      status: 'published' as const,
+      summary: summary.value.trim() || undefined,
+      cover: cover.value || undefined
+    }
+    // 编辑模式（草稿发布）走全量更新，新建走创建
+    const article = props.editPost
+      ? await updateArticle(props.editPost.slug, input)
+      : await createArticle(input)
     const articleTitle = article.config?.title || trimmedTitle
     emit('published', { slug: article.slug, title: articleTitle })
-    title.value = ''
-    category.value = ''
-    content.value = ''
-    cover.value = ''
-    summary.value = ''
+    if (!isEdit.value) resetForm()
     // 同步 AI 知识库（RAG）：失败不阻塞发布结果，提示可稍后在设置中重建
     let ragNote = '，已同步到 AI 知识库'
     try {
@@ -198,9 +276,11 @@ async function publishFlow(trimmedTitle: string, plainText: string) {
       >
         <header class="mb-4 flex items-start justify-between gap-4">
           <div>
-            <h2 class="text-primary text-lg font-medium">写文章</h2>
+            <h2 class="text-primary text-lg font-medium">{{ isEdit ? '编辑文章' : '写文章' }}</h2>
             <p class="text-secondary mt-1 text-xs">
-              发布后将出现在博客列表与首页「最新文章」中，并自动同步进 AI 知识库
+              {{ isEdit
+                ? '保存草稿不会公开；发布后将出现在博客列表与首页「最新文章」中，并自动同步进 AI 知识库'
+                : '发布后将出现在博客列表与首页「最新文章」中，并自动同步进 AI 知识库；存草稿不会公开' }}
             </p>
           </div>
           <button
@@ -323,11 +403,20 @@ async function publishFlow(trimmedTitle: string, plainText: string) {
           </button>
           <button
             type="button"
+            class="text-secondary hover:text-brand rounded-xl border px-4 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+            :disabled="savingDraft || submitting"
+            title="保存为草稿，不公开、不同步 AI 知识库"
+            @click="saveDraft"
+          >
+            {{ savingDraft ? '保存中…' : '存草稿' }}
+          </button>
+          <button
+            type="button"
             class="brand-btn rounded-xl px-5 py-2 text-sm text-white disabled:opacity-60"
-            :disabled="submitting"
+            :disabled="submitting || savingDraft"
             @click="publish"
           >
-            发布
+            {{ submitting ? '处理中…' : '发布' }}
           </button>
         </footer>
       </div>
