@@ -75,3 +75,91 @@ export function stripWordPasteStyles(html: string): string {
 export function stripWordArtifactsIn(root: ParentNode): void {
   cleanPasteStylesIn(root, false)
 }
+
+/* ==================== 内联颜色亮度自适应（渲染端） ==================== */
+
+/** 判断为「深色」的感知亮度阈值（YIQ，0-255）：低于该值夜间不可读 */
+const DARK_INK_YIQ = 110
+
+/** 判断为「近白」的感知亮度阈值：高于该值白天不可读 */
+const LIGHT_INK_YIQ = 215
+
+/** 复用 canvas 规范化任意 CSS 颜色值（支持命名色 / hex / rgb / hsl），无效值返回 null */
+let colorCtx: CanvasRenderingContext2D | null = null
+function normalizeCssColor(value: string): [number, number, number] | null {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.startsWith('var(') || /^(transparent|inherit|currentcolor)$/i.test(trimmed)) {
+    return null
+  }
+  if (!colorCtx) colorCtx = document.createElement('canvas').getContext('2d')
+  if (!colorCtx) return null
+  colorCtx.fillStyle = '#010203' // 哨兵值：输入无效时 fillStyle 保持不变
+  colorCtx.fillStyle = trimmed
+  const normalized = String(colorCtx.fillStyle)
+  let r: number, g: number, b: number
+  if (normalized.startsWith('#')) {
+    r = parseInt(normalized.slice(1, 3), 16)
+    g = parseInt(normalized.slice(3, 5), 16)
+    b = parseInt(normalized.slice(5, 7), 16)
+  } else {
+    const m = normalized.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/)
+    if (!m) return null
+    r = Number(m[1])
+    g = Number(m[2])
+    b = Number(m[3])
+  }
+  return [r, g, b]
+}
+
+/** RGB → HSL（h: 0-360，s/l: 0-1） */
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255
+  const gn = g / 255
+  const bn = b / 255
+  const max = Math.max(rn, gn, bn)
+  const min = Math.min(rn, gn, bn)
+  const l = (max + min) / 2
+  if (max === min) return [0, 0, l]
+  const d = max - min
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+  let h: number
+  if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60
+  else if (max === gn) h = ((bn - rn) / d + 2) * 60
+  else h = ((rn - gn) / d + 4) * 60
+  return [h, s, l]
+}
+
+/** 按目标亮度重建同色相颜色（保留色相/饱和度，灰色保持中性） */
+function tintToLightness(rgb: [number, number, number], lightness: number): string {
+  const [h, s] = rgbToHsl(rgb[0], rgb[1], rgb[2])
+  const sat = s >= 0.08 ? Math.min(1, Math.max(s, 0.45)) : 0
+  return `hsl(${Math.round(h)}, ${Math.round(sat * 100)}%, ${lightness}%)`
+}
+
+/**
+ * 内联字体颜色亮度自适应（渲染端，夜间主题可读性兜底）。
+ *
+ * 浅色主题下可读的深色（Word 代码语法高亮 #001080 / #a31515 等）在夜间深底上
+ * 几乎不可见；近白的浅色在白天白底上同理。这里对每个内联 color 按亮度生成
+ * 双主题版本：原色写入 --ink-light、提亮版写入 --ink-dark（同色相提亮，
+ * 保留颜色区分度），由 article.css 按 html.night 切换。
+ * shiki 代码块由 --shiki-light/--shiki-dark 控制，跳过。
+ */
+export function adaptInlineColorsIn(root: ParentNode): void {
+  root.querySelectorAll<HTMLElement>('[style*="color"]').forEach(el => {
+    if (el.closest('.shiki, pre, code')) return
+    const original = el.style.color
+    if (!original) return
+    const rgb = normalizeCssColor(original)
+    if (!rgb) return
+    const yiq = (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000
+    if (yiq >= DARK_INK_YIQ && yiq <= LIGHT_INK_YIQ) return
+    const light = yiq < DARK_INK_YIQ ? original : tintToLightness(rgb, 30) // 白天版本
+    const dark = yiq > LIGHT_INK_YIQ ? original : tintToLightness(rgb, 72) // 夜间版本
+    el.style.removeProperty('color')
+    if (!el.getAttribute('style')) el.removeAttribute('style')
+    el.style.setProperty('--ink-light', light)
+    el.style.setProperty('--ink-dark', dark)
+    el.classList.add('ink-adaptive')
+  })
+}

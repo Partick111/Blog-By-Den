@@ -2,7 +2,7 @@ import { Marked } from 'marked'
 import katex from 'katex'
 import DOMPurify from 'dompurify'
 import type { TocItem } from '@/types/blog'
-import { stripWordArtifactsIn } from './html-clean'
+import { adaptInlineColorsIn, stripWordArtifactsIn } from './html-clean'
 
 /** 生成稳定的锚点 id */
 function slugify(text: string): string {
@@ -279,6 +279,9 @@ export async function enhanceHtmlContent(
   // 深色文字在夜间主题下不可读；而编辑器「字体颜色 / 字号」按钮产生的
   // hex / rgb 颜色与 px 字号属于作者意图，予以保留。
   stripWordArtifactsIn(holder)
+
+  // ---- 内联颜色亮度自适应：过深 / 近白的内联色生成双主题版本（夜间深底可读） ----
+  adaptInlineColorsIn(holder)
 
   // ---- 标题锚点 + TOC ----
   const toc: TocItem[] = []

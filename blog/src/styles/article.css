@@ -271,3 +271,13 @@ html.night .prose code {
   background: rgba(111, 216, 255, 0.16);
   border-color: rgba(255, 255, 255, 0.14);
 }
+
+/* 内联字体颜色双主题（html-clean.ts adaptInlineColorsIn 输出）
+   渲染时对过深 / 近白的内联颜色（Word 代码语法高亮 #001080 等）生成双版本：
+   --ink-light 原色（白天白底可读），--ink-dark 同色相提亮版（夜间深底可读）。 */
+.prose .ink-adaptive {
+  color: var(--ink-light) !important;
+}
+html.night .prose .ink-adaptive {
+  color: var(--ink-dark) !important;
+}
