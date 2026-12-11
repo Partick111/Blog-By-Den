@@ -44,8 +44,13 @@ async function loadAll() {
   error.value = ''
   try {
     const [draftData, publishedData] = await Promise.all([getDraftList(), getPublishedList()])
-    drafts.value = draftData
-    published.value = publishedData
+    // 防御性二次过滤：后端未升级/未重启时 status 查询参数会被忽略，两个接口都返回全部文章；
+    // 若直接展示，草稿 tab 会把真实（已发布）文章当成草稿，删除即物理删除。
+    // 带 status 字段按状态过滤；旧接口无 status 字段一律视为已发布，草稿 tab 不会出现可误删项。
+    drafts.value = draftData.filter(item => item.status === 'draft')
+    published.value = publishedData.filter(
+      item => item.status === 'published' || item.status == null
+    )
   } catch (e) {
     error.value = apiErrorMessage(e, '文章列表加载失败，请稍后重试')
   } finally {
