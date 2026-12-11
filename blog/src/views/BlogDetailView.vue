@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import { ragDeleteArticle } from '@/api/ai'
@@ -10,7 +10,7 @@ import { useReadArticlesStore } from '@/stores/read-articles'
 import { useConfigStore } from '@/stores/config'
 import { useAuthStore } from '@/stores/auth'
 import { useSize } from '@/composables/useSize'
-import { Eye, Heart, SquarePen, Trash2 } from 'lucide-vue-next'
+import { Eye, Heart, SquarePen, Trash2, X } from 'lucide-vue-next'
 import BlogSidebar from '@/components/BlogSidebar.vue'
 import type { BlogPost } from '@/types/blog'
 
@@ -35,7 +35,15 @@ const statsLoaded = ref(false)
 const confirmingDelete = ref(false)
 const deleteError = ref('')
 
+/* 正文图片点击放大（lightbox）：存原图 src，空串表示关闭 */
+const previewImage = ref('')
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && previewImage.value) previewImage.value = ''
+}
+
 onMounted(async () => {
+  window.addEventListener('keydown', onKeydown)
   try {
     post.value = await getBlogDetail(slug.value)
     read.markRead(slug.value)
@@ -45,6 +53,10 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
 })
 
 /** 浏览量 +1 并拉取最新统计（失败静默降级：底部统计不展示，不影响文章阅读） */
@@ -94,23 +106,30 @@ async function doDelete() {
   router.push('/blog')
 }
 
-/** 复制按钮（markdown.ts 在代码块中注入了 data-copy-code，采用事件委托） */
+/** 正文点击事件委托：代码块复制按钮 / 图片点击全屏放大 */
 function onContentClick(e: MouseEvent) {
   const target = e.target as HTMLElement
   const btn = target.closest?.('.code-block-copy-btn') as HTMLElement | null
-  if (!btn) return
-  const encoded = btn.getAttribute('data-copy-code') || ''
-  if (!encoded) return
-  const code = decodeURIComponent(encoded)
-  navigator.clipboard
-    .writeText(code)
-    .then(() => {
-      btn.textContent = '已复制'
-      window.setTimeout(() => (btn.innerText = ''), 1200)
-    })
-    .catch(() => {
-      /* ignore */
-    })
+  if (btn) {
+    const encoded = btn.getAttribute('data-copy-code') || ''
+    if (!encoded) return
+    const code = decodeURIComponent(encoded)
+    navigator.clipboard
+      .writeText(code)
+      .then(() => {
+        btn.textContent = '已复制'
+        window.setTimeout(() => (btn.innerText = ''), 1200)
+      })
+      .catch(() => {
+        /* ignore */
+      })
+    return
+  }
+  // 点击正文图片：全屏查看原图（光标由 article.css 的 cursor:zoom-in 提示）
+  if (target.tagName === 'IMG') {
+    e.preventDefault()
+    previewImage.value = (target as HTMLImageElement).src
+  }
 }
 </script>
 
@@ -230,5 +249,46 @@ function onContentClick(e: MouseEvent) {
     >
       <a v-if="post.toc.length" href="#" @click.prevent="" title="目录" class="text-sm"> 目录 </a>
     </div>
+
+    <!-- 正文图片全屏预览（点击任意处 / Esc / 关闭按钮退出） -->
+    <Teleport to="body">
+      <Transition name="img-preview">
+        <div
+          v-if="previewImage"
+          class="fixed inset-0 z-[125] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="图片预览"
+          @click="previewImage = ''"
+        >
+          <img
+            :src="previewImage"
+            alt="图片预览"
+            class="max-h-[92vh] max-w-[94vw] cursor-zoom-out rounded-lg object-contain shadow-2xl"
+            @click.stop
+          />
+          <button
+            type="button"
+            class="fixed top-5 right-5 flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white/90 transition-colors hover:bg-white/20 hover:text-white"
+            title="关闭预览（Esc）"
+            aria-label="关闭预览"
+            @click.stop="previewImage = ''"
+          >
+            <X :size="18" />
+          </button>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
+
+<style scoped>
+.img-preview-enter-active,
+.img-preview-leave-active {
+  transition: opacity 0.18s ease;
+}
+.img-preview-enter-from,
+.img-preview-leave-to {
+  opacity: 0;
+}
+</style>

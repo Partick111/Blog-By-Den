@@ -181,13 +181,17 @@
   transform: scale(0.95);
 }
 
-/* Images */
+/* Images
+   max-width 100%：粘贴/上传的大图按容器宽展示（原来限 40% 会显得很小）；
+   需要单独缩小时在 TinyMCE 图片对话框里设宽度（px），
+   cursor: zoom-in 提示详情页可点击放大（图片预览 lightbox） */
 .prose img {
-  max-width: 40%;
+  max-width: 100%;
   margin: 1.5em auto;
   height: auto;
   border-radius: 12px;
   border: 1px solid rgba(0, 0, 0, 0.1);
+  cursor: zoom-in;
 }
 .prose img {
   @media (max-width: 640px) {
