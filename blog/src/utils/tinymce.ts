@@ -12,6 +12,7 @@
  * 引用块等与发布后的阅读效果一致；预览（preview 插件）也套用同一份样式。
  */
 import { uploadArticleImage } from '@/api/blog'
+import { stripWordPasteStyles } from '@/utils/html-clean'
 import articleCss from '@/styles/article.css?raw'
 
 /** TinyMCE 图片 blob 的最小子集（本文件 handler 只需这两个方法） */
@@ -50,6 +51,12 @@ export function makeTinyMceInit(height = 340, placeholder = '在这里写下文�
     // 粘贴 / 拖拽图片自动上传（默认即 true，显式声明意图），配合下面的 handler 替代 base64 内嵌
     automatic_uploads: true,
     images_upload_handler: imagesUploadHandler,
+    // Word / 网页富文本粘贴清理：剥离 mso 样式、字体与内联颜色。
+    // Word 粘贴的代码是带 color:blue 等内联色的段落，夜间主题下深色文字不可读；
+    // 代码请用编辑器自带代码块（渲染时统一由 shiki 双主题高亮）。
+    paste_preprocess: (_editor: unknown, args: { content: string }) => {
+      args.content = stripWordPasteStyles(args.content)
+    },
     // 编辑区 body 挂上 .prose：让注入的文章排版样式（与详情页同一份 article.css）生效
     body_class: 'prose',
     content_style: [

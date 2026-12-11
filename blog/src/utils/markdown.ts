@@ -2,6 +2,7 @@ import { Marked } from 'marked'
 import katex from 'katex'
 import DOMPurify from 'dompurify'
 import type { TocItem } from '@/types/blog'
+import { stripWordPasteStylesIn } from './html-clean'
 
 /** 生成稳定的锚点 id */
 function slugify(text: string): string {
@@ -272,6 +273,11 @@ export async function enhanceHtmlContent(
 ): Promise<{ html: string; toc: TocItem[] }> {
   const holder = document.createElement('div')
   holder.innerHTML = content || ''
+
+  // ---- 清理 Word / 外部富文本粘贴残留（mso-* / 字体 / 内联颜色） ----
+  // Word 粘贴的代码是带 color:blue 等内联色的普通段落（非 <pre>，不会被 shiki 处理），
+  // 深色文字在夜间主题下不可读；剥离视觉样式后由主题统一控制颜色。
+  stripWordPasteStylesIn(holder)
 
   // ---- 标题锚点 + TOC ----
   const toc: TocItem[] = []
