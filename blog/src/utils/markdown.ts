@@ -152,7 +152,8 @@ async function createHighlighterCached() {
   const { createHighlighter } = await import('shiki')
   const { createJavaScriptRegexEngine } = await import('shiki/engine/javascript')
   return createHighlighter({
-    themes: ['one-light'],
+    // 双主题：白天 one-light（浅底深字），夜间通过 CSS 变量切换 one-dark-pro（深底浅字）
+    themes: ['one-light', 'one-dark-pro'],
     langs: [
       'js',
       'ts',
@@ -195,8 +196,14 @@ async function highlightCode(code: string, lang: string): Promise<string> {
     const highlighter = await getHighlighter()
     // 语言不存在时回退为纯文本
     const normalized = lang.toLowerCase()
+    // defaultColor:false → 输出 CSS 变量双主题：每个 token 同时携带浅/深两套颜色（--shiki-dark），
+    // 由 article.css 根据 html.night 切换，无需切主题时重新高亮
     const html = highlighter.getLoadedLanguages().includes(normalized)
-      ? highlighter.codeToHtml(code, { lang: normalized as never, theme: 'one-light' })
+      ? highlighter.codeToHtml(code, {
+          lang: normalized as never,
+          themes: { light: 'one-light', dark: 'one-dark-pro' },
+          defaultColor: false
+        })
       : `<pre class="shiki" style="background-color:#f6f8fa;color:#24292e"><code>${escaped}</code></pre>`
     // 复制内容传原始代码（escaped 仅用于回退渲染）
     return wrapCodeBlock(html, code)

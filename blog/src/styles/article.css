@@ -242,7 +242,32 @@
   border-radius: 8px;
 }
 
-/* shiki 代码高亮基础容器 */
+/* shiki 代码高亮：双主题 CSS 变量切换
+   markdown.ts 以 defaultColor:false 输出双主题，每个 token span 同时带
+   浅色 --shiki-light 与深色 --shiki-dark；pre 带 --shiki-light-bg / --shiki-dark-bg。
+   白天浅底深字，夜间（html.night）切深底浅字，保证深蓝 token 不再混在深色背景里。 */
 .prose .shiki {
-  background: #f6f8fa !important;
+  background-color: var(--shiki-light-bg, #f6f8fa) !important;
+  color: var(--shiki-light, #24292f) !important;
+}
+.prose .shiki span {
+  color: var(--shiki-light, inherit) !important;
+}
+html.night .prose .shiki {
+  background-color: var(--shiki-dark-bg, #282c34) !important;
+  color: var(--shiki-dark, #abb2bf) !important;
+}
+html.night .prose .shiki span {
+  color: var(--shiki-dark, inherit) !important;
+}
+/* 夜间普通 pre（未经 shiki 替换的漏网代码块）：深底浅字兜底 */
+html.night .prose pre {
+  background: #282c34;
+  color: #abb2bf;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+/* 夜间行内代码：原 8% 透明度在深色卡片上几乎不可见，提亮到 16% 并加浅色描边 */
+html.night .prose code {
+  background: rgba(111, 216, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.14);
 }
