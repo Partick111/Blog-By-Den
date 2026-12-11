@@ -106,7 +106,9 @@
   flex-shrink: 0;
 }
 
-/* Code */
+/* Code
+   背景色与 shiki 高亮容器（.shiki #f6f8fa）保持一致：
+   TinyMCE 编辑区和无高亮的 <pre>（如手写代码块）都能与正文清晰区分 */
 .prose code {
   background: color-mix(in srgb, var(--color-brand-secondary) 8%, transparent);
   border: 1px solid rgba(0, 0, 0, 0.06);
@@ -116,7 +118,9 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 }
 .prose pre {
-  border: 1px solid rgba(0, 0, 0, 0.06);
+  background: #f6f8fa;
+  color: #24292f;
+  border: 1px solid rgba(0, 0, 0, 0.08);
   padding: 1rem 1.25rem;
   border-radius: 12px;
   overflow: auto;

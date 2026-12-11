@@ -6,8 +6,13 @@
  * 图片策略：粘贴 / 拖拽 / 本地选图一律经 images_upload_handler 上传到
  * /api/blogs/upload/（存 media/blogs/），正文里只保留 /media/blogs/... 根相对 URL；
  * 不使用 TinyMCE 默认的 base64 内嵌，避免正文膨胀撑大数据库。
+ *
+ * 所见即所得：content_style 注入详情页同一份文章排版（styles/article.css，
+ * 以 ?raw 原文嵌入并与阅读页共用），body 挂 .prose 类，标题前缀、代码块背景、
+ * 引用块等与发布后的阅读效果一致；预览（preview 插件）也套用同一份样式。
  */
 import { uploadArticleImage } from '@/api/blog'
+import articleCss from '@/styles/article.css?raw'
 
 /** TinyMCE 图片 blob 的最小子集（本文件 handler 只需这两个方法） */
 interface EditorImageBlob {
@@ -45,8 +50,19 @@ export function makeTinyMceInit(height = 340, placeholder = '在这里写下文�
     // 粘贴 / 拖拽图片自动上传（默认即 true，显式声明意图），配合下面的 handler 替代 base64 内嵌
     automatic_uploads: true,
     images_upload_handler: imagesUploadHandler,
-    content_style:
-      'body{font-family:ui-sans-serif,system-ui,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:14px;line-height:1.8;color:#1f2d3d;margin:12px}',
+    // 编辑区 body 挂上 .prose：让注入的文章排版样式（与详情页同一份 article.css）生效
+    body_class: 'prose',
+    content_style: [
+      /* TinyMCE iframe 拿不到主文档的 CSS 变量，这里显式补齐（值同步自 styles/theme.css 的 @theme 白天配色） */
+      ':root{--color-primary:#334f52;--color-secondary:#7b888e;--color-brand-secondary:#1fc9e7;--color-brand:#35bfab;}',
+      'body{font-family:ui-sans-serif,system-ui,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;line-height:1.8;color:#1f2d3d;margin:12px;background:#fff;}',
+      // article.css 的 .prose 带 overflow:hidden（阅读页容器用），编辑器 body 上需豁免，否则内容区无法滚动
+      'body.prose{overflow:visible;}',
+      articleCss,
+      // TinyMCE skin 自带 .mce-content-body:not([dir="rtl"]) blockquote 灰色左边框（特异性 0,2,1），
+      // 用同级选择器压回去，保持与阅读页一致的品牌色
+      'body.mce-content-body.prose blockquote{border-left:3px solid var(--color-brand);}'
+    ].join('\n'),
     skin: 'oxide'
   }
 }
