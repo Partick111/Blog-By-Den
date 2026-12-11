@@ -262,6 +262,17 @@ function renderMathInText(raw: string): DocumentFragment | null {
 }
 
 /**
+ * 提取 <pre>/<code> 内的代码文本。
+ * 不能用 textContent 直接取：Word 粘贴转预格式化后的换行是 <br>，
+ * textContent 不保留换行会导致所有代码行挤成一行；&nbsp; 也需还原为普通空格。
+ */
+function extractCodeText(el: Element): string {
+  const clone = el.cloneNode(true) as Element
+  clone.querySelectorAll('br').forEach(br => br.replaceWith('\n'))
+  return (clone.textContent ?? '').replace(/\u00a0/g, ' ')
+}
+
+/**
  * 富文本 HTML 增强（TinyMCE 编辑保存后的文章渲染）
  * - 标题补锚点 + 生成 TOC（id 前缀 local-，避免与数据源文章锚点冲突）
  * - pre > code 走 shiki 高亮（含复制按钮 wrapper，与 renderMarkdown 输出一致）
@@ -299,7 +310,7 @@ export async function enhanceHtmlContent(
   const codePres = Array.from(holder.querySelectorAll('pre'))
   for (const pre of codePres) {
     const codeEl = pre.querySelector('code')
-    const code = (codeEl ? codeEl.textContent : pre.textContent) || ''
+    const code = extractCodeText(codeEl ?? pre)
     if (!code.trim()) continue
     const langMatch = `${codeEl?.className ?? ''} ${pre.className}`.match(
       /(?:language|lang)-([\w+-]+)/
