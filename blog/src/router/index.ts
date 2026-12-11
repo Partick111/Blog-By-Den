@@ -86,7 +86,7 @@ router.beforeEach(to => {
 })
 
 router.afterEach(to => {
-  const siteTitle = 'YYsuni'
+  const siteTitle = 'Partick'
   const pageTitle = typeof to.meta.title === 'string' ? to.meta.title : ''
   document.title = pageTitle ? `${pageTitle} - ${siteTitle}` : siteTitle
 })
