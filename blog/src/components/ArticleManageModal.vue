@@ -9,7 +9,7 @@ import {
   getPublishedList,
   publishArticle
 } from '@/api/blog'
-import { ragIndexArticle } from '@/api/ai'
+import { ragDeleteArticle, ragIndexArticle } from '@/api/ai'
 import { htmlToPlainText } from '@/utils/article-text'
 import { apiErrorMessage } from '@/api/client'
 import type { BlogIndexItem, BlogPost } from '@/types/blog'
@@ -134,6 +134,10 @@ async function doDelete(item: BlogIndexItem) {
   tip.value = ''
   try {
     await deleteArticle(item.slug)
+    // 知识库向量清理：不阻塞删除结果（草稿从未索引，removed=0 亦无害；失败可在 AI 设置中重建兜底）
+    ragDeleteArticle(item.slug).catch(() => {
+      /* 向量删除失败不影响文章删除结果 */
+    })
     tip.value = `《${item.title || item.slug}》已删除`
     await loadAll()
   } catch (e) {
