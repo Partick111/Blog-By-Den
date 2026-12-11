@@ -260,6 +260,24 @@ def _ensure_collection(client: MilvusClient, dim: int) -> None:
     client.create_collection(
         collection_name=settings.AI_RAG_COLLECTION, schema=schema, index_params=index_params
     )
+    # 新建集合默认已加载；显式一次确保后续立即写入/检索可见（幂等）
+    client.load_collection(collection_name=settings.AI_RAG_COLLECTION)
+
+
+def _ensure_loaded(client: MilvusClient) -> None:
+    """确保集合已加载进内存（幂等），读（search/query）前必须调用。
+
+    Milvus 服务重启后，已持久化的集合会变为 released 状态，此时
+    search/query 报 code=101（Collection ... is in state 'released'），
+    数据并未丢失，重新 load 即可恢复检索。
+    """
+    if not client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
+        return
+    try:
+        client.load_collection(collection_name=settings.AI_RAG_COLLECTION)
+    except Exception as e:  # noqa: BLE001
+        # load 失败不阻断读路径（Milvus Lite 常驻已加载；HTTP 服务端失败时由后续查询报出具体错误）
+        logger.warning("Milvus 集合加载失败（继续尝试直接查询）：%s", str(e)[:160])
 
 
 def _delete_slug(client: MilvusClient, slug: str) -> None:
@@ -355,6 +373,7 @@ def delete_article(slug: str) -> int:
     client = _client()
     count = 0
     if client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
+        _ensure_loaded(client)
         rows = client.query(
             collection_name=settings.AI_RAG_COLLECTION,
             filter=f'slug == "{slug}"',
@@ -456,6 +475,7 @@ def _row_dict(row) -> dict:
 def _all_chunks(client: MilvusClient) -> list[dict]:
     if not client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
         return []
+    _ensure_loaded(client)
     rows = client.query(
         collection_name=settings.AI_RAG_COLLECTION,
         filter="id >= 0",
@@ -518,6 +538,7 @@ def hybrid_search(question: str, top_k: int | None = None) -> dict:
     client = _client()
     if not client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
         return {"docs": [], "has_content": False, "best_sim": 0.0}
+    _ensure_loaded(client)
 
     query_vec = _with_embed("嵌入模型调用", lambda c: c.embed_query(question))
 
@@ -626,6 +647,7 @@ def get_status() -> dict:
     if not client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
         return {"milvus_ok": True, "collection_exists": False, "chunks": 0, "articles": 0, "slugs": []}
     try:
+        _ensure_loaded(client)
         rows = client.query(
             collection_name=settings.AI_RAG_COLLECTION,
             filter="id >= 0",
