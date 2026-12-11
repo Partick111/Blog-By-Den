@@ -66,8 +66,8 @@
     "enabled": true
   },
   "writeButtons": {
-    "height": 42,
-    "width": 180,
+    "height": 48,
+    "width": 232,
     "order": 2,
     "offsetX": null,
     "offsetY": null,

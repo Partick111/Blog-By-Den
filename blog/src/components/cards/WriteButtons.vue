@@ -88,15 +88,15 @@ onBeforeUnmount(() => {
     :height="styles.height"
     :order="styles.order"
   >
-    <div class="relative flex h-full w-full items-center gap-2 rounded-xl p-3">
+    <div class="relative flex h-full w-full items-center justify-center gap-2 rounded-xl">
       <button
-        class="brand-btn font-averia flex items-center gap-2 text-lg text-white transition-transform hover:scale-105"
+        class="brand-btn font-averia flex items-center gap-2 whitespace-nowrap text-lg text-white transition-transform hover:scale-105"
         @click="goWrite"
       >
         写文章
       </button>
       <button
-        class="text-secondary hover:text-primary font-averia flex items-center gap-2 rounded-xl border px-3 text-base transition-colors"
+        class="text-secondary hover:text-primary font-averia flex items-center gap-2 whitespace-nowrap rounded-xl border px-3 py-2.5 text-base transition-colors"
         title="管理草稿与已发布文章"
         @click="goManage"
       >
