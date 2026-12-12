@@ -144,7 +144,7 @@ function onContentClick(e: MouseEvent) {
     <!-- 正文 -->
     <article
       v-else-if="post"
-      class="card bg-article static w-full max-w-[740px] shrink !rounded-[24px] !p-6 md:!p-8"
+      class="card article-card bg-article static w-full max-w-[740px] shrink !rounded-[24px] !p-6 md:!p-8"
     >
       <h1 class="text-2xl font-semibold">{{ title }}</h1>
 
@@ -283,6 +283,12 @@ function onContentClick(e: MouseEvent) {
 </template>
 
 <style scoped>
+/* 长文阅读卡：正文高度可达数千像素，全局 .card 的 hover 缩放以上下中心为基点，
+   顶部会被放大上移数十像素（长文尤为明显）。阅读场景下禁用悬停放大，保持版面稳定 */
+.article-card:hover {
+  scale: 1;
+}
+
 .img-preview-enter-active,
 .img-preview-leave-active {
   transition: opacity 0.18s ease;
