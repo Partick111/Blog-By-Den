@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from pathlib import Path
 from urllib.parse import quote
 
@@ -61,6 +62,13 @@ class ImageUploadView(APIView):
         ext = os.path.splitext(name)[1].lower()
         if not name or ext not in IMAGE_EXTS:
             return Response({"detail": f"仅支持图片文件（{IMAGE_EXTS_TEXT}）"}, status=400)
+
+        # 唯一文件名：编辑器粘贴的截图重名率高（每次都是 mceclip0.png / mceclip1.png…），
+        # 临时区保存后会被清空，同名再次可用 → 新图与历史缓存共用同一 URL，
+        # 在 Nginx expires 7d / 浏览器缓存下会直接显示旧图（表现为「插入的图片变成另一张图」）。
+        # 保留原名前缀以便排查，尾部追加随机短 id 保证 URL 永不复用。
+        stem = os.path.splitext(name)[0][:60]
+        name = f"{stem}-{uuid.uuid4().hex[:8]}{ext}"
 
         max_mb = int(getattr(settings, self.max_mb_setting, 10))
         if upload.size > max_mb * 1024 * 1024:

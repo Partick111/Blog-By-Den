@@ -220,9 +220,11 @@ class ArticleListCreateView(APIView):
             taken = set(Article.objects.values_list("slug", flat=True))
             slug = make_slug(data["title"], taken)
 
-        # 图片资产归位：正文 / 封面引用的本站图移入 media/blogs/<slug>/，库里只存最终 URL
-        content = settle_blog_html(data.get("content") or "", slug)
-        cover = settle_blog_url(str(data.get("cover") or "").strip(), slug)
+        # 图片资产归位：正文 / 封面引用的临时区图片移入 media/blogs/<slug>/，库里只存最终 URL。
+        # 先封面后正文并共用 moves 缓存：同一张图被封面与正文共同引用时只搬一次、两处 URL 同步重写
+        moves: dict[str, str | None] = {}
+        cover = settle_blog_url(str(data.get("cover") or "").strip(), slug, moves)
+        content = settle_blog_html(data.get("content") or "", slug, moves)
 
         # 草稿正文可为空，摘要保持为空；发布时才从正文自动截取
         summary = str(data.get("summary") or "").strip()
@@ -298,8 +300,14 @@ class ArticleDetailView(APIView):
         next_status = data.get("status", article.status)
 
         article.title = data["title"]
-        # 图片资产归位（幂等）：新插入的图移入 media/blogs/<slug>/ 并重写 URL
-        article.content = settle_blog_html(data.get("content") or "", article.slug)
+        # 图片资产归位（幂等）：新插入的图移入 media/blogs/<slug>/ 并重写 URL。
+        # 先封面后正文并共用 moves 缓存，避免两者引用同一张图时后处理方保留失效 URL
+        moves: dict[str, str | None] = {}
+        if "cover" in data:
+            article.cover = settle_blog_url(
+                str(data.get("cover") or "").strip(), article.slug, moves
+            )
+        article.content = settle_blog_html(data.get("content") or "", article.slug, moves)
         article.format = fmt
         article.status = next_status
         article.categories = [data["category"]] if data.get("category") else []
@@ -307,10 +315,6 @@ class ArticleDetailView(APIView):
         if not summary and next_status != Article.STATUS_DRAFT:
             summary = make_summary(article.content, fmt)
         article.summary = summary
-        if "cover" in data:
-            article.cover = settle_blog_url(
-                str(data.get("cover") or "").strip(), article.slug
-            )
         if "tags" in data:
             article.tags = data.get("tags") or []
         if data.get("date"):

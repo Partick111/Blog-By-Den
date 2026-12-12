@@ -131,6 +131,21 @@ function onContentClick(e: MouseEvent) {
     previewImage.value = (target as HTMLImageElement).src
   }
 }
+
+/**
+ * 正文图片加载失败（原文件已删除 / 被移动）：替换为「图片已丢失」占位，
+ * 避免浏览器裂图图标；占位样式见 styles/article.css 的 .img-missing。
+ * error 事件不冒泡，模板以 @error.capture 在容器捕获阶段监听。
+ */
+function onImageError(e: Event) {
+  const target = e.target as HTMLElement | null
+  if (!target || target.tagName !== 'IMG' || (target as HTMLImageElement).dataset.missing) return
+  ;(target as HTMLImageElement).dataset.missing = '1'
+  const placeholder = document.createElement('span')
+  placeholder.className = 'img-missing'
+  placeholder.textContent = '图片已丢失'
+  target.replaceWith(placeholder)
+}
 </script>
 
 <template>
@@ -163,7 +178,12 @@ function onContentClick(e: MouseEvent) {
         “{{ summary }}”
       </div>
 
-      <div class="prose mt-8 max-w-none" v-html="post.html" @click="onContentClick" />
+      <div
+        class="prose mt-8 max-w-none"
+        v-html="post.html"
+        @click="onContentClick"
+        @error.capture="onImageError"
+      />
 
       <!-- 博主操作区：仅博主（is_superuser 超级管理员）可见，位于文章最下方 -->
       <footer
