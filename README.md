@@ -96,7 +96,8 @@ blog/                          # 工作区根目录
     │   ├── urls.py            # 应用路由（挂载于 /api/）
     │   ├── serializers.py     # 注册校验（3-20 用户名 / ≥6 密码）与用户序列化
     │   ├── exceptions.py      # 统一错误格式 { "detail": "..." }
-    │   ├── middleware.py      # WebSocket JWT 查询参数认证（?token=）
+    │   ├── ws_ticket.py       # WebSocket 一次性连接票据（签发 / 消费，60 秒有效）
+    │   ├── middleware.py      # WebSocket 一次性 ticket 认证（?ticket=）
     │   ├── routing.py         # WebSocket 路由（ws/ai/chat/）
     │   ├── consumers.py       # AI 对话消费器（start/token/done/error 帧协议）
     │   ├── ai_rag.py          # RAG 知识库：分块 / 嵌入 / Milvus / 混合检索
@@ -130,6 +131,8 @@ python manage.py runserver 127.0.0.1:8080
 ```
 
 数据库连接默认 `root:root@127.0.0.1:3306/blog_vue_django`，可用环境变量或 `blog_terminal/.env`（存在时自动加载）覆盖：`MYSQL_DATABASE` / `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_HOST` / `MYSQL_PORT`。
+
+> 本地开发需在 `blog_terminal/.env` 中显式设置 `DJANGO_DEBUG=true`：`DEBUG` 默认已反转为 `False`（安全默认值），未设置时会按生产模式执行启动校验并因缺少必备配置直接报错（模板见 `blog_terminal/.env.example`）。
 
 博主账号由后台开通：`python manage.py createsuperuser`（前端以 `is_superuser` 判定博主身份，控制写文章 / 编辑 / 删除入口）。
 
@@ -168,7 +171,8 @@ npm run preview    # 本地预览构建产物
 
 | 配置项 | 当前值 | 说明 |
 | --- | --- | --- |
-| `DEBUG` | `True` | 开发用，生产须关闭 |
+| `DEBUG` | `False`（默认） | 安全默认值：未显式声明一律按生产处理；本地开发在 `blog_terminal/.env` 显式设 `DJANGO_DEBUG=true` |
+| `SECRET_KEY` | 仅 `DEBUG=True` 有开发值 | 读取 `DJANGO_SECRET_KEY`；`DEBUG=False` 未配置直接拒绝启动（末尾生产校验还检查非开发前缀且长度 ≥32） |
 | `ALLOWED_HOSTS` | `["127.0.0.1", "localhost"]` | 同时用于 WebSocket 握手的 Origin 校验（见 FAQ Q1），局域网 IP 访问需追加 |
 | `CHANNEL_LAYER_BACKEND` / `CHANNEL_REDIS_URL` | `memory`（默认）/ 可切 `redis` | 默认单进程内存通道层；多进程部署设 `CHANNEL_LAYER_BACKEND=redis`（需先安装 channels-redis，地址用 `CHANNEL_REDIS_URL` 覆盖） |
 | `DATABASES` | MySQL `blog_vue_django` | 连接参数可经环境变量 / `.env` 覆盖 |
@@ -183,6 +187,7 @@ npm run preview    # 本地预览构建产物
 | `AI_EMBED_CTX_LENGTH` | `False` | 关闭 LangChain 的 tiktoken token 数组输入（acedata 只接受字符串，见 5.5 踩坑记录） |
 | `AI_LLM_ALLOWED_HOSTS` | 6 家预置厂商域名 | 大模型接口地址白名单（SSRF 防护，命中直接放行，不解析 DNS） |
 | `AI_LLM_ALLOW_PRIVATE_HOSTS` | 跟随 `DEBUG` | 是否允许接口地址指向内网 / 本机（本地 Ollama）；生产默认禁止并强制 HTTPS |
+| `AI_CONFIG_ENCRYPTION_KEY` | 空（生产必填） | 用户 API Key 加密密钥（Fernet；加密读写随安全第 5 项落地，`DEBUG=False` 启动校验要求非空） |
 
 ### 5.2 数据模型（11 张表）
 
@@ -241,6 +246,7 @@ npm run preview    # 本地预览构建产物
 
 | 接口 | 权限 | 说明 |
 | --- | --- | --- |
+| `POST /api/ai/ws-ticket/` | 登录 | 签发 WebSocket 一次性连接票据（60 秒内有效、用后即焚，30 次/分钟）；响应 `{ ticket, expires_in }` |
 | `POST /api/ai/chat/` | 登录 | 同步单轮兜底问答（无记忆）；`{ message }` → `{ reply, sources, used_web }` |
 | `GET / PUT /api/ai/config/` | 登录 | 读 / 存**自己的**大模型配置（按用户隔离；Key 打码返回，提交空值或原打码值视为不修改；接口地址做 SSRF 校验：仅厂商预设域名或公网 HTTPS，见 `blog/url_safety.py`） |
 | `POST /api/ai/config/test/` | 登录 | 连通性测试：`{ kind: 'llm' \| 'embed', ... }` → `{ ok, detail }`（embed 测试全站固定嵌入模型；llm 先做 SSRF 校验再外呼，禁止跟随重定向） |
@@ -254,8 +260,9 @@ npm run preview    # 本地预览构建产物
 
 ### 5.4 WebSocket 流式对话协议
 
-- 地址：`ws(s)://<host>/ws/ai/chat/?token=<JWT>`（页面为 HTTPS 时自动用 `wss://`；浏览器 WebSocket 无法自定义请求头，token 经查询参数传递，握手时验签）
-- 鉴权：凭证缺失 / 失效时**先 accept 再以 4401 关闭**（若 accept 前直接 close，daphne 会转成 HTTP 403，前端无法区分「未登录」与「服务异常」）；前端收到 4401 清除登录态并引导重新登录
+- 地址：`ws(s)://<host>/ws/ai/chat/?ticket=<ticket>`（页面为 HTTPS 时自动用 `wss://`）
+- 鉴权：浏览器 WebSocket 无法自定义请求头，前端先带 `Authorization: Bearer` 调 `POST /api/ai/ws-ticket/` 换取一次性 ticket（60 秒有效，握手成功即消费删除），再以 `?ticket=` 握手；避免将 7 天有效期的 JWT 放进 URL（访问日志 / 浏览器历史 / 明文抓包泄露）。票据存 Django cache（多进程部署需按《升级预案》切 Redis 共享）
+- 关闭码：**先 accept 再 close**（accept 前直接 close 会被 daphne 转成 HTTP 403，前端拿不到自定义关闭码）；未携带凭证以 `4401` 关闭（前端清除登录态并引导重新登录），ticket 无效 / 过期 / 已使用以 `4402` 关闭（前端不清登录态，自动重新取票重连并补发当前提问一次）
 - 连接内**串行处理**：上一条消息处理中再次发送会收到 `error` 帧提示稍候
 
 | 方向 | 帧 | 说明 |
@@ -341,7 +348,7 @@ LangGraph `astream`（`stream_mode=["messages","updates"]`）：仅转发 genera
 
 - 所有非 2xx 响应统一为 `{ "detail": "可读提示" }`（`blog/exceptions.py` 全局处理，校验 / 鉴权错误拍平）；
 - 状态码约定：`400` 参数 / 配置错误（如未配置大模型）、`401` 未认证或登录过期、`403` 非博主操作知识库、`502` 嵌入 / Milvus / 大模型运行时错误；
-- 前端 axios 响应拦截器读取 `detail` 展示；`401` 自动清除登录态并弹登录窗（WebSocket 的 4401 同义处理）。
+- 前端 axios 响应拦截器读取 `detail` 展示；`401` 自动清除登录态并弹登录窗（WebSocket 的 4401 同义处理；4402 票据失效不清登录态，自动重取重连）。
 
 ---
 
@@ -349,8 +356,8 @@ LangGraph `astream`（`stream_mode=["messages","updates"]`）：仅转发 genera
 
 - **文章数据**：`src/api/blog.ts` 全部走服务端接口——列表 `GET /api/blogs/`（`q` 关键词由数据库检索）、详情 `GET /api/blogs/<slug>/`、发布 / 编辑 / 删除仅博主（权限由后端校验，保存 / 删除后自动同步向量库）；接口失败如实展示错误态，不做本地降级。
 - **站点内容**：我的项目 / 生活记录 / 分享链接 / 关于页全部走服务端接口（`src/api/content.ts`）——读接口游客可用，写接口仅博主（权限由后端校验）；加载失败展示错误与重试，不做本地降级。
-- **认证**：登录态存 localStorage（键 `blog-auth-user`）；启动时 token 预检 + `/auth/me` 校验（同步 `is_superuser`）；401 / WS 4401 自动登出并弹登录窗；未登录点赞 / 打开 AI 会先弹登录窗，登录成功后自动续做原操作。
-- **AI 面板**（`AIChatEntry.vue` + `useAiChat.ts`）：WebSocket 地址按当前页面协议自适应（HTTPS 用 `wss://`，否则 `ws://`，路径固定 `/ws/ai/chat/`）；打字机式流式渲染（done 帧覆盖）；左上角菜单「新建对话 / 历史记录」（历史会话可继续聊、删除）；标题栏「设置」（AISettingsModal：大模型配置 + 测试 + 知识库状态 / 重建，仅登录可见）与「退出登录」。
+- **认证**：登录态存 localStorage（键 `blog-auth-user`）；启动时 token 预检 + `/auth/me` 校验（同步 `is_superuser`）；401 / WS 4401 自动登出并弹登录窗（WS 4402 仅自动重取票据重连，不清登录态）；未登录点赞 / 打开 AI 会先弹登录窗，登录成功后自动续做原操作。
+- **AI 面板**（`AIChatEntry.vue` + `useAiChat.ts`）：WebSocket 地址按当前页面协议自适应（HTTPS 用 `wss://`，否则 `ws://`，路径固定 `/ws/ai/chat/`，连接前先 `POST /api/ai/ws-ticket/` 取一次性 ticket）；打字机式流式渲染（done 帧覆盖）；左上角菜单「新建对话 / 历史记录」（历史会话可继续聊、删除）；标题栏「设置」（AISettingsModal：大模型配置 + 测试 + 知识库状态 / 重建，仅登录可见）与「退出登录」。
 - **主题与视觉**：日夜主题通过 `<html>.night` 类 + localStorage（`yysuni_night_mode`），index.html 内联脚本在首屏渲染前恢复，避免闪烁；主题色由 `site-content.json` 注入 CSS 变量。
 - **音乐**：歌单来自 `GET /api/music/`（音频存后端 `MEDIA_ROOT/music/`，歌名 / 艺术家由后端解析 ID3），博主可在歌单弹窗上传（`POST /api/music/upload/`，权限由后端校验）；播放器全局单例，切页不中断。
 - **富文本**：写文章弹窗、文章编辑页、关于页编辑共用自托管 TinyMCE 7；富文本正文经 `enhanceHtmlContent` 增强（代码高亮 / 公式 / 锚点），与 Markdown 文章渲染效果一致。
@@ -389,7 +396,7 @@ OpenAI 兼容 SDK 的 `base_url` 只填根地址（如 `https://api.deepseek.com
 
 **Q6：为什么项目里没有 `.env`？**
 
-前端经 Vite 代理访问 127.0.0.1:8080，后端默认连接本地 MySQL，均无需环境变量即可运行；需要时再建（前端 `.env` 可设 `VITE_API_BASE_URL`，后端 `blog_terminal/.env` 覆盖 `MYSQL_*` / `MILVUS_*` / `AI_EMBED_*` 等）。
+`.env` 含凭证且已被 `.gitignore` 忽略，仓库只提供模板 `blog_terminal/.env.example`。前端经 Vite 代理访问 127.0.0.1:8080 无需环境变量；后端本地开发需先 `copy .env.example .env` 并显式写 `DJANGO_DEBUG=true`（`DEBUG` 默认 `False`），数据库连接默认走本地 MySQL，AI 嵌入等配置按需在 `blog_terminal/.env` 覆盖（`MYSQL_*` / `MILVUS_*` / `AI_EMBED_*` 等）；前端 `.env` 可设 `VITE_API_BASE_URL` / `VITE_DEV_PROXY_TARGET`。
 
 **Q7：文章内容在哪里改？写文章发布的内容会丢失吗？**
 
@@ -399,13 +406,13 @@ OpenAI 兼容 SDK 的 `base_url` 只填根地址（如 `https://api.deepseek.com
 
 1. 前端 `npm run build` 后用 Nginx 托管 `dist/`，history 路由需 `try_files $uri $uri/ /index.html;`；
 2. 反向代理 `/api` 与 `/ws` 到 ASGI 服务（WS 需保留 `Upgrade` / `Connection` 头）；
-3. 后端关闭 `DEBUG`、更换 `SECRET_KEY`、收紧 `ALLOWED_HOSTS` 与 CORS；多进程 ASGI 部署时设 `CHANNEL_LAYER_BACKEND=redis` 并配置 `CHANNEL_REDIS_URL`（需安装 channels-redis）。
+3. 后端 `.env` 保持 `DJANGO_DEBUG=false`（默认值），配置随机长字符串 `DJANGO_SECRET_KEY`（≥32 位且不能以 `django-insecure` 开头）、`AI_CONFIG_ENCRYPTION_KEY` 与 `AI_EMBED_API_KEY`——`DEBUG=False` 启动时会做生产配置校验，缺项直接拒绝启动并给出中文原因；域名相关项 `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` / `DJANGO_SECURE_COOKIES` 仍须按实际域名手工收紧；多进程 ASGI 部署时设 `CHANNEL_LAYER_BACKEND=redis` 并配置 `CHANNEL_REDIS_URL`（需安装 channels-redis）。
 
 ---
 
 ## 8. 已知限制与后续方向
 
 - 项目未配置自动化测试与 CI（后端 `tests.py` 为空、前端无单测），回归依赖手工验证；
-- 默认 `DEBUG=True` 且 `SECRET_KEY` 为开发值，生产部署须按 FAQ Q8 收紧；
+- 安全默认值已收紧（`DEBUG` 默认 `False`，`DEBUG=False` 时对 `DJANGO_SECRET_KEY` / `AI_CONFIG_ENCRYPTION_KEY` / `AI_EMBED_API_KEY` 做启动校验），但域名相关的 `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` / `DJANGO_SECURE_COOKIES` 暂缓纳入启动校验，生产部署仍须按 FAQ Q8 手工收紧；
 - 通道层默认单进程内存实现（memory），多 worker 部署需切换 redis 通道层；
 - 文章列表搜索为数据库 LIKE 匹配（标题 / 摘要 / slug），文章量级增大后可考虑全文索引或搜索引擎。

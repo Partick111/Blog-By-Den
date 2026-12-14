@@ -2,7 +2,8 @@
 """AI 助手 WebSocket 消费器（Django Channels）：流式问答 + 对话记忆
 
 协议（JSON 文本帧）：
-- 连接：ws://host/ws/ai/chat/?token=<JWT>（凭证无效以 4401 关闭连接）
+- 连接：ws://host/ws/ai/chat/?ticket=<一次性票据>（先 POST /api/ai/ws-ticket/ 获取，
+  60 秒内有效且用后即焚）；未携带凭证以 4401 关闭，票据无效/过期以 4402 关闭
 - 客户端 → 服务端：
     {"type": "chat", "message": "...", "thread_id": "..."}   thread_id 可空：首条消息自动建会话
 - 服务端 → 客户端：
@@ -58,9 +59,12 @@ class AIChatConsumer(AsyncJsonWebsocketConsumer):
         user = self.scope.get("user")
         if user is None or not user.is_authenticated:
             # 先完成握手再以自定义码关闭：accept 前 close 会被 ASGI 服务端
-            # 转成 HTTP 403，前端拿不到 4401（无法区分「未登录」与「服务异常」）
+            # 转成 HTTP 403，前端拿不到自定义关闭码
+            # 4402：携带过 ticket 但无效/过期/已使用（前端自动重取重连，不清登录态）
+            # 4401：完全未携带凭证（前端按登录过期处理）
             await self.accept()
-            await self.close(code=4401)
+            code = 4402 if self.scope.get("ws_ticket_present") else 4401
+            await self.close(code=code)
             return
         self._busy = False
         await self.accept()

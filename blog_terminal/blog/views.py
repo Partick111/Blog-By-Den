@@ -53,6 +53,7 @@ from .serializers import (
     make_summary,
 )
 from .url_safety import validate_llm_base_url
+from .ws_ticket import WS_TICKET_TTL, issue_ws_ticket
 
 logger = logging.getLogger(__name__)
 
@@ -270,6 +271,23 @@ class LogoutView(APIView):
 
     def post(self, request):
         return Response({"detail": "ok"})
+
+
+class AIWsTicketView(APIView):
+    """POST /api/ai/ws-ticket/ 签发 WebSocket 一次性连接票据（60 秒有效，用后即焚）
+
+    浏览器 WebSocket 无法自定义请求头；前端先用 Bearer token 取票，再以
+    /ws/ai/chat/?ticket=<ticket> 握手，避免长期 JWT 出现在 URL（访问日志 /
+    浏览器历史 / 明文抓包）。票据存 Django cache（多进程部署切 Redis 后共享）。
+    响应：{ ticket, expires_in }
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "ai-ws-ticket"
+
+    def post(self, request):
+        ticket = issue_ws_ticket(request.user.pk)
+        return Response({"ticket": ticket, "expires_in": WS_TICKET_TTL})
 
 
 class AIChatView(APIView):

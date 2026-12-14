@@ -68,6 +68,7 @@ urlpatterns = [
     # 文章分类清单（列表页分块 / 发布弹窗下拉共用）
     path("categories/", CategoryListView.as_view(), name="categories"),
     # AI（RAG 问答 + 模型配置 + 知识库管理 + 会话历史）
+    path("ai/ws-ticket/", views.AIWsTicketView.as_view(), name="ai-ws-ticket"),
     path("ai/chat/", views.AIChatView.as_view(), name="ai-chat"),
     path("ai/threads/", views.ChatThreadListView.as_view(), name="ai-threads"),
     path("ai/threads/<str:thread_id>/", views.ChatThreadDetailView.as_view(), name="ai-thread-detail"),

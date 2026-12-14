@@ -15,6 +15,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -39,15 +40,20 @@ os.environ["MILVUS_URI"] = "http://127.0.0.1:19530"
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-# 开发期使用内置默认值方便直接 runserver；生产必须通过 DJANGO_SECRET_KEY 覆盖。
-SECRET_KEY = env(
-    "DJANGO_SECRET_KEY",
-    default="django-insecure-)*12#u=d3ksv(26(a+1n3u(kky-ipgp-l@al#vvgajxwv_rt#n",
-)
-
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = env.bool("DJANGO_DEBUG", default=True)
+# 安全默认值：未显式声明一律按生产处理（DEBUG=False）；本地开发必须在 .env 中
+# 显式写 DJANGO_DEBUG=true，否则会进入文件末尾的生产启动校验并因缺配置而报错。
+DEBUG = env.bool("DJANGO_DEBUG", default=False)
+
+# SECURITY WARNING: keep the secret key used in production secret!
+# - DEBUG=True（本地开发）：未配置 DJANGO_SECRET_KEY 时退回内置开发值，方便直接 runserver；
+# - DEBUG=False（生产）：必须通过 DJANGO_SECRET_KEY 提供随机长字符串，否则拒绝启动。
+SECRET_KEY = env("DJANGO_SECRET_KEY", default="")
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = "django-insecure-dev-only-local-key"
+    else:
+        raise ImproperlyConfigured("生产环境必须设置 DJANGO_SECRET_KEY")
 
 # 允许访问的域名：生产必须把站点域名加进来（含 WebSocket）。
 # 注意：ASGI 的 AllowedHostsOriginValidator 会用它校验 wss 握手的 Origin 主机部分，
@@ -241,6 +247,8 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         # AI 对话 REST 兜底路径（主通道为 WebSocket）：每用户 30 次/分钟
         "ai-chat": "30/min",
+        # WebSocket 一次性连接票据（先取票再握手，60 秒内有效、用后即焚）
+        "ai-ws-ticket": "30/min",
         # 配置连通性测试：每次会真实请求外部模型，防高频刷嵌入 Key 额度
         "ai-config-test": "10/min",
         # 文章摘要生成：每次会真实请求外部大模型（仅博主可用）
@@ -276,6 +284,11 @@ CORS_ALLOWED_ORIGIN_REGEXES = [
 ]
 CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
 CORS_ALLOW_CREDENTIALS = True
+
+# ===== 用户 API Key 加密存储（生产必填，加密读写随安全第 5 项落地）=====
+# 生成：python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# DEBUG=False 时启动校验会检查该值非空；本地开发（DEBUG=True）可留空
+AI_CONFIG_ENCRYPTION_KEY = env("AI_CONFIG_ENCRYPTION_KEY", default="")
 
 # ===== AI（RAG 知识库：LangChain + LangGraph + Milvus） =====
 # Milvus 连接 URI 已在文件顶部读取（见 pymilvus 环境变量注释），
@@ -344,3 +357,26 @@ AI_LLM_ALLOWED_HOSTS = [
 # 是否允许接口地址指向私有 / 本机地址（本地 Ollama、局域网自建服务）：
 # 默认跟随 DEBUG——开发环境（DEBUG=True）默认允许；生产（DEBUG=False）默认禁止，并强制接口地址使用 HTTPS
 AI_LLM_ALLOW_PRIVATE_HOSTS = env.bool("AI_LLM_ALLOW_PRIVATE_HOSTS", default=DEBUG)
+
+# ===== 生产启动校验（DEBUG=False 时集中检查，缺项直接拒绝启动）=====
+# 仅包含与域名无关的项；域名相关项（ALLOWED_HOSTS / CSRF_TRUSTED_ORIGINS /
+# CORS_ALLOWED_ORIGINS / Secure Cookie）按《修复方案-安全与架构审视12项》要求暂缓，
+# 待正式域名确定后在下方注释位启用校验。
+if not DEBUG:
+    errors: list[str] = []
+    if SECRET_KEY.startswith("django-insecure") or len(SECRET_KEY) < 32:
+        errors.append("DJANGO_SECRET_KEY 未替换为足够长的随机值")
+    # —— 以下为「域名相关项」（按要求暂缓，部署前取消注释 / 填齐后启用校验）——
+    # if not env.list("DJANGO_ALLOWED_HOSTS", default=[]):
+    #     errors.append("缺少 DJANGO_ALLOWED_HOSTS")
+    # if not CSRF_TRUSTED_ORIGINS:
+    #     errors.append("缺少 DJANGO_CSRF_TRUSTED_ORIGINS")
+    # if not SESSION_COOKIE_SECURE:
+    #     errors.append("生产建议开启 DJANGO_SECURE_COOKIES")
+    # —— 与域名无关、现在即可启用 ——
+    if not AI_CONFIG_ENCRYPTION_KEY:
+        errors.append("缺少 AI_CONFIG_ENCRYPTION_KEY")
+    if not AI_EMBED_API_KEY.strip():
+        errors.append("缺少 AI_EMBED_API_KEY")
+    if errors:
+        raise ImproperlyConfigured("生产配置校验失败：" + "；".join(errors))

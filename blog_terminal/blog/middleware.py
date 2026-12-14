@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
-"""Channels WebSocket 认证中间件（JWT 查询参数）
+"""Channels WebSocket 认证中间件（一次性 ticket）
 
-浏览器 WebSocket API 无法自定义请求头，因此 JWT 通过连接地址传递：
-    ws://host/ws/ai/chat/?token=<access_token>
-token 缺失 / 过期 / 伪造时注入 AnonymousUser，由消费器拒绝连接（4401）。
+浏览器 WebSocket API 无法自定义请求头，前端先通过带 Bearer 的
+POST /api/ai/ws-ticket/ 换取一次性 ticket（60 秒有效，用后即删），再连接：
+    ws://host/ws/ai/chat/?ticket=<ticket>
+不复用长期 JWT，避免凭证落进访问日志 / 浏览器历史 / 明文抓包。
+
+ticket 缺失 / 无效 / 过期 / 已使用均注入 AnonymousUser，由消费器拒绝连接：
+带过 ticket 以 4402 关闭（前端自动重取重连），完全未带凭证以 4401 关闭。
 """
 
 from urllib.parse import parse_qs
@@ -11,7 +15,8 @@ from urllib.parse import parse_qs
 from channels.db import database_sync_to_async
 from channels.middleware import BaseMiddleware
 from django.contrib.auth.models import AnonymousUser, User
-from rest_framework_simplejwt.tokens import AccessToken
+
+from .ws_ticket import consume_ws_ticket
 
 
 @database_sync_to_async
@@ -19,8 +24,13 @@ def _get_user(user_id):
     return User.objects.filter(id=user_id, is_active=True).first() or AnonymousUser()
 
 
-class JWTQueryAuthMiddleware(BaseMiddleware):
-    """从 ?token= 解析 JWT，校验通过后向 scope 注入 user"""
+@database_sync_to_async
+def _consume_ws_ticket(ticket):
+    return consume_ws_ticket(ticket)
+
+
+class WSTicketAuthMiddleware(BaseMiddleware):
+    """从 ?ticket= 校验并一次性消费票据，通过后向 scope 注入 user"""
 
     async def __call__(self, scope, receive, send):
         scope["user"] = await self._resolve_user(scope)
@@ -29,11 +39,13 @@ class JWTQueryAuthMiddleware(BaseMiddleware):
     @staticmethod
     async def _resolve_user(scope):
         query = parse_qs(scope.get("query_string", b"").decode())
-        token = (query.get("token") or [""])[0]
-        if not token:
+        ticket = (query.get("ticket") or [""])[0]
+        # 标记是否携带过 ticket：消费器据此区分 4402（票据失效，前端自动重取重连）
+        # 与 4401（未携带凭证，前端按未登录处理）
+        scope["ws_ticket_present"] = bool(ticket)
+        if not ticket:
             return AnonymousUser()
-        try:
-            validated = AccessToken(token)  # 验签 + 过期检查（纯计算，无数据库访问）
-            return await _get_user(validated["user_id"])
-        except Exception:  # noqa: BLE001  # 无效凭证一律视为游客
+        user_id = await _consume_ws_ticket(ticket)
+        if user_id is None:
             return AnonymousUser()
+        return await _get_user(user_id)

@@ -2,6 +2,7 @@
  * ai.ts —— AI 助手（RAG 问答 + 大模型配置 + 知识库管理）接口封装
  *
  * 对应后端 blog_terminal/blog/views.py：
+ * - /ai/ws-ticket/     签发 WebSocket 一次性连接票据（60 秒内有效、用后即焚）
  * - /ai/chat/          对话（LangGraph：知识库混合检索 → 未命中则联网搜索）
  * - /ai/config/        GET 读配置（Key 打码）/ PUT 保存（登录即可，按用户隔离）
  * - /ai/config/test/   模型连通性测试（登录即可）
@@ -141,6 +142,17 @@ export function ragRebuild(articles: RagArticleInput[]) {
     data: { articles },
     timeout: 600000
   })
+}
+
+/** WebSocket 连接票据（一次性：60 秒内有效，握手成功即消费） */
+export interface WsTicket {
+  ticket: string
+  expires_in: number
+}
+
+/** 获取 WebSocket 一次性连接票据（登录用户；避免把长期 JWT 放进 WS 地址） */
+export function getWsTicket() {
+  return request<WsTicket>({ url: '/ai/ws-ticket/', method: 'POST', timeout: 10000 })
 }
 
 /** 对话（登录后可用；长请求单独放宽超时：检索 + 生成 + 可能联网搜索） */

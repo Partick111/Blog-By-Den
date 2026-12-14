@@ -97,7 +97,7 @@ docker compose -f <milvus-standalone-docker-compose.yml 所在目录>/milvus-sta
 
 默认连接 `http://127.0.0.1:19530`（可用环境变量 `MILVUS_URI` 覆盖，见 `blog_terminal/blog_terminal/settings.py`）。未启动 Milvus 时浏览文章与登录不受影响，仅 AI 助手与知识库管理不可用。
 
-前端项目当前没有 `.env` 文件，也无须配置任何环境变量即可直接启动（默认 API 前缀为 `/api`，经 Vite 代理到 8080，见 5.1 节）；后端首次运行先执行 `copy .env.example .env` 并填写 `AI_EMBED_API_KEY`，缺失时仅 AI 问答与知识库管理不可用，浏览文章、登录等其余功能不受影响（数据库参数不填时使用上述默认值）。
+前端项目当前没有 `.env` 文件，也无须配置任何环境变量即可直接启动（默认 API 前缀为 `/api`，经 Vite 代理到 8080，见 5.1 节）；后端首次运行先执行 `copy .env.example .env`，本地开发需显式写 `DJANGO_DEBUG=true`（`DEBUG` 默认 `False`，未设置会触发生产启动校验报错），并填写 `AI_EMBED_API_KEY`；本地开发下缺失 `AI_EMBED_API_KEY` 时仅 AI 问答与知识库管理不可用，浏览文章、登录等其余功能不受影响（数据库参数不填时使用上述默认值）。
 
 ---
 
@@ -197,8 +197,8 @@ blog/
 | `src/api/client.ts` | `API_BASE` | `VITE_API_BASE_URL`，默认 `'/api'` | axios 实例 baseURL（经 Vite 代理到 8080） |
 | `src/stores/auth.ts` | `AUTH_LOGIN_ENDPOINT` 等 | `'/auth/login/'` 等 | 相对 `API_BASE=/api`；登录/注册 `POST { username, password }` → `{ token, refresh, user }`，`/auth/me/` 受保护、`/auth/logout/` 登出；认证全部走后端，无本地占位分支 |
 | `src/components/AIChatEntry.vue` | — | — | AI 助手面板：WebSocket 流式问答（左上角图标菜单：新建对话 / 历史记录；历史会话可进入继续聊 / 删除 / 返回）、回答来源展示、标题栏「设置」按钮（仅登录可见，打开 AISettingsModal） |
-| `src/composables/useAiChat.ts` | — | — | AI 流式对话 composable：WS 连接与重连、token 流式渲染（done 以完整回复覆盖）、会话（thread_id）管理、4401 凭证过期引导重新登录 |
-| `src/api/ai.ts` | — | — | AI 助手接口封装：问答（REST 兜底）、模型配置（读 / 存 / 测试）、知识库（索引 / 删除 / 重建 / 状态）、会话历史（列表 / 详情 / 删除），已全部接入真实后端 |
+| `src/composables/useAiChat.ts` | — | — | AI 流式对话 composable：WS 连接与重连（先取一次性 ticket，`?ticket=` 握手；4402 自动重取重连、4401 凭证过期引导重新登录）、token 流式渲染（done 以完整回复覆盖）、会话（thread_id）管理 |
+| `src/api/ai.ts` | — | — | AI 助手接口封装：WS 一次性连接票据（`/ai/ws-ticket/`）、问答（REST 兜底）、模型配置（读 / 存 / 测试）、知识库（索引 / 删除 / 重建 / 状态）、会话历史（列表 / 详情 / 删除），已全部接入真实后端 |
 | `src/config/ai-models.ts` | — | — | 大模型预设清单：厂商 → 接口地址（选择后自动填充）+ 常见模型列表（嵌入模型全站固定，不参与配置） |
 
 认证与 AI 请求统一走 `src/api/client.ts` 的 axios 实例：请求自动携带 `Authorization: Bearer <token>`，响应 401 时清除本地登录态并弹登录窗引导重新登录（事件机制见 `src/utils/auth-events.ts`）。开发期 `/api`、`/media` 请求与 `/ws` WebSocket 均由 `vite.config.ts` 的 `server.proxy` 转发到 `http://127.0.0.1:8080`。
@@ -243,7 +243,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 **流式输出与对话记忆（WebSocket）**
 
-- 实时流式：Django Channels + daphne（ASGI），`ws(s)://host/ws/ai/chat/?token=<JWT>`（页面 HTTPS 时自动用 `wss://`；浏览器 WebSocket 无法自定义请求头，token 经查询参数传递，握手时验签；凭证无效以 4401 关闭，前端清除登录态并引导重新登录）；服务端按 `start` / `token` / `done` / `error` 帧下发，前端打字机式逐段渲染（打字光标），`done` 帧携带完整回复覆盖增量并附来源。开发期由 Vite `/ws` 代理转发（`ws: true`）；
+- 实时流式：Django Channels + daphne（ASGI），`ws(s)://host/ws/ai/chat/?ticket=<ticket>`（页面 HTTPS 时自动用 `wss://`；浏览器 WebSocket 无法自定义请求头，前端先带 Bearer 调 `POST /api/ai/ws-ticket/` 换取一次性票据——60 秒内有效、握手成功即消费删除，避免长期 JWT 落进 URL / 访问日志 / 浏览器历史；未带凭证以 4401 关闭，前端清除登录态并引导重新登录；ticket 无效 / 过期 / 已使用以 4402 关闭，前端不清登录态，自动重新取票重连并补发当前提问一次）；服务端按 `start` / `token` / `done` / `error` 帧下发，前端打字机式逐段渲染（打字光标），`done` 帧携带完整回复覆盖增量并附来源。开发期由 Vite `/ws` 代理转发（`ws: true`）；
 - 对话记忆：自研 Django ORM checkpointer（`blog_terminal/blog/checkpointer.py`，实现 LangGraph `BaseCheckpointSaver` 全部同步 + 异步接口），图状态（消息序列）按 thread_id 持久化到 MySQL（`ChatThread` / `ThreadCheckpoint` / `ThreadWrite` 三表）；同一会话多轮提问自动携带历史上下文，跨刷新 / 换设备有效；删除会话时记忆数据一并清除；
 - 会话管理：面板左上角动态图标点击弹出菜单——「新建对话」（清空上下文重新开始）、「历史记录」（切换为历史会话列表视图）；历史列表支持点击进入继续聊、行内删除（二次确认）、加载失败重试，顶部返回按钮回到对话视图。
 
@@ -251,7 +251,8 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 | 用途 | 请求 | 权限与说明 |
 | --- | --- | --- |
-| 流式对话 | `WS /ws/ai/chat/` | 登录（`?token=` JWT）；发送 `{type:"chat", message, thread_id?}` → `start` / `token`* / `done` / `error` 帧；thread_id 为空自动新建会话并回传 |
+| 获取 WS 票据 | `POST /ai/ws-ticket/` | 登录；签发一次性 WS 连接票据（60 秒有效、用后即焚，30 次/分钟）→ `{ ticket, expires_in }` |
+| 流式对话 | `WS /ws/ai/chat/` | 登录（先取一次性 ticket，再以 `?ticket=` 握手，握手即消费）；发送 `{type:"chat", message, thread_id?}` → `start` / `token`* / `done` / `error` 帧；thread_id 为空自动新建会话并回传 |
 | 对话（兜底） | `POST /ai/chat/` | 登录；`{ message }` → `{ reply, sources, used_web }`（一次性返回，无记忆） |
 | 读取配置 | `GET /ai/config/` | 登录，读取自己的配置（API Key 打码返回） |
 | 保存配置 | `PUT /ai/config/` | 登录即可；**按用户隔离**保存自己的大模型配置，`api_key` 传空或原打码值表示不修改 |
