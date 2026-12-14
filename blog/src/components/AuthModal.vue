@@ -19,6 +19,7 @@ import { ArrowLeft, RefreshCw, X } from 'lucide-vue-next'
 import {
   CAPTCHA_LENGTH,
   PASSWORD_MIN,
+  REGISTRATION_INVITE_REQUIRED,
   SECURITY_ANSWER_MAX,
   SECURITY_ANSWER_MIN,
   SECURITY_QUESTIONS,
@@ -52,6 +53,8 @@ const confirmPassword = ref('')
 /** 注册密保（问题从预设清单选择，答案由后端哈希存储） */
 const securityQuestion = ref<string>(SECURITY_QUESTIONS[0])
 const securityAnswer = ref('')
+/** 注册邀请码（仅 VITE_REGISTRATION_INVITE_REQUIRED=true 时显示并必填） */
+const inviteCode = ref('')
 
 /** 登录动态验证码（一次性：登录失败后自动换新） */
 const captcha = ref<CaptchaChallenge | null>(null)
@@ -89,6 +92,7 @@ function resetFields() {
   password.value = ''
   confirmPassword.value = ''
   securityAnswer.value = ''
+  inviteCode.value = ''
   captchaText.value = ''
   captchaError.value = ''
   forgotStep.value = 'identify'
@@ -151,10 +155,6 @@ async function submitLogin() {
     error.value = '请输入密码'
     return
   }
-  if (password.value.length < PASSWORD_MIN) {
-    error.value = `密码至少 ${PASSWORD_MIN} 位`
-    return
-  }
   if (!captcha.value) {
     await refreshCaptcha()
     error.value = '请先获取验证码'
@@ -213,10 +213,15 @@ async function submitRegister() {
     error.value = `密保答案需为 ${SECURITY_ANSWER_MIN}-${SECURITY_ANSWER_MAX} 个字符`
     return
   }
+  const invite = inviteCode.value.trim()
+  if (REGISTRATION_INVITE_REQUIRED && !invite) {
+    error.value = '请输入邀请码'
+    return
+  }
 
   submitting.value = true
   try {
-    await auth.register(name, password.value, securityQuestion.value, answer)
+    await auth.register(name, password.value, securityQuestion.value, answer, invite)
     const loggedName = auth.user?.username ?? name
     open.value = false
     resetFields()
@@ -499,6 +504,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                   class="focus:border-brand w-full rounded-2xl border px-3 py-2 text-sm focus:outline-none"
                   :style="{ backgroundColor: 'var(--color-card)', color: 'var(--color-primary)' }"
                   placeholder="再次输入密码"
+                />
+              </label>
+
+              <label v-if="REGISTRATION_INVITE_REQUIRED" class="block">
+                <span class="text-secondary mb-1 block text-xs">邀请码</span>
+                <input
+                  v-model="inviteCode"
+                  type="text"
+                  autocomplete="off"
+                  maxlength="100"
+                  class="focus:border-brand w-full rounded-2xl border px-3 py-2 text-sm focus:outline-none"
+                  :style="{ backgroundColor: 'var(--color-card)', color: 'var(--color-primary)' }"
+                  placeholder="请输入邀请码"
                 />
               </label>
 

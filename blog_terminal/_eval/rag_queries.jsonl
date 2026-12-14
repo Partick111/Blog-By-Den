@@ -1,0 +1,12 @@
+{"question": "Vue3 组合式 API 怎么写组件逻辑", "expect_slugs": ["vue3-composition-api"], "note": "典型命中：组合式 API"}
+{"question": "剪映音频踩点卡点怎么操作", "expect_slugs": ["capcut-audio-sync"], "note": "典型命中：剪映音频踩点"}
+{"question": "RAG 检索增强入门笔记讲了什么", "expect_slugs": ["rag-notes"], "note": "典型命中：RAG 检索增强"}
+{"question": "Premiere 调色怎么做出氛围感", "expect_slugs": ["premiere-color-grading"], "note": "典型命中：Premiere 调色"}
+{"question": "AI Agent 工作流实践有哪些步骤", "expect_slugs": ["ai-agent-workflow"], "note": "典型命中：Agent 工作流"}
+{"question": "Tailwind v4 迁移与主题变量怎么改", "expect_slugs": ["tailwind-v4-migration"], "note": "典型命中：Tailwind v4 迁移"}
+{"question": "本地部署开源大模型怎么操作", "expect_slugs": ["local-llm-deploy"], "note": "典型命中：本地部署大模型"}
+{"question": "短视频脚本和分镜怎么拆解", "expect_slugs": ["short-video-script"], "note": "典型命中：短视频脚本"}
+{"question": "如何申请澳大利亚旅游签证", "expect_slugs": [], "note": "典型拒答：非博客主题"}
+{"question": "火星探测器最新发射计划是什么", "expect_slugs": [], "note": "典型拒答：非博客主题"}
+{"question": "cubase 的基本使用", "expect_slugs": [], "note": "典型拒答：英文专名 cubase 不在知识库主题区（专名门）"}
+{"question": "今天股票市场收盘行情如何", "expect_slugs": [], "note": "典型拒答：非博客主题"}

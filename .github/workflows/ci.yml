@@ -1,0 +1,38 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: blog_vue_django
+        ports:
+          - "3306:3306"
+        options: --health-cmd="mysqladmin ping -h127.0.0.1 -uroot -proot" --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install MySQL client build dependencies
+        run: sudo apt-get update && sudo apt-get install -y default-libmysqlclient-dev build-essential pkg-config
+      - run: cd blog_terminal && pip install -r requirements.txt
+      - run: cd blog_terminal && python manage.py test blog.tests -v 2
+        env:
+          DJANGO_DEBUG: "true"
+          MYSQL_HOST: 127.0.0.1
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: cd blog && npm ci
+      - run: cd blog && npm run build
+      - run: cd blog && npx eslint .

@@ -10,8 +10,8 @@ from rest_framework import status
 from rest_framework.response import Response
 
 
-def require_superuser(request) -> Response | None:
+def require_superuser(request, detail: str = "仅博主可操作") -> Response | None:
     """博主（超级管理员）权限校验；无权限时返回 403 响应"""
     if not request.user.is_superuser:
-        return Response({"detail": "仅博主可操作"}, status=status.HTTP_403_FORBIDDEN)
+        return Response({"detail": detail}, status=status.HTTP_403_FORBIDDEN)
     return None

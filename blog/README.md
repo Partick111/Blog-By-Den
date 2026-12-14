@@ -97,7 +97,7 @@ docker compose -f <milvus-standalone-docker-compose.yml 所在目录>/milvus-sta
 
 默认连接 `http://127.0.0.1:19530`（可用环境变量 `MILVUS_URI` 覆盖，见 `blog_terminal/blog_terminal/settings.py`）。未启动 Milvus 时浏览文章与登录不受影响，仅 AI 助手与知识库管理不可用。
 
-前端项目当前没有 `.env` 文件，也无须配置任何环境变量即可直接启动（默认 API 前缀为 `/api`，经 Vite 代理到 8080，见 5.1 节）；后端首次运行先执行 `copy .env.example .env`，本地开发需显式写 `DJANGO_DEBUG=true`（`DEBUG` 默认 `False`，未设置会触发生产启动校验报错），并填写 `AI_EMBED_API_KEY`；本地开发下缺失 `AI_EMBED_API_KEY` 时仅 AI 问答与知识库管理不可用，浏览文章、登录等其余功能不受影响（数据库参数不填时使用上述默认值）。
+前端项目当前没有 `.env` 文件，也无须配置任何环境变量即可直接启动（默认 API 前缀为 `/api`，经 Vite 代理到 8080，见 5.1 节）；后端启用注册邀请码时可在 `blog/.env` 设 `VITE_REGISTRATION_INVITE_REQUIRED=true` 让注册表单显示邀请码输入框；后端首次运行先执行 `copy .env.example .env`，本地开发需显式写 `DJANGO_DEBUG=true`（`DEBUG` 默认 `False`，未设置会触发生产启动校验报错），并填写 `AI_EMBED_API_KEY`；本地开发下缺失 `AI_EMBED_API_KEY` 时仅 AI 问答与知识库管理不可用，浏览文章、登录等其余功能不受影响（数据库参数不填时使用上述默认值）。
 
 ---
 
@@ -196,7 +196,7 @@ blog/
 | 文件 | 常量 | 当前值 | 说明 |
 | --- | --- | --- | --- |
 | `src/api/client.ts` | `API_BASE` | `VITE_API_BASE_URL`，默认 `'/api'` | axios 实例 baseURL（经 Vite 代理到 8080） |
-| `src/stores/auth.ts` | `AUTH_LOGIN_ENDPOINT` 等 | `'/auth/login/'` 等 | 相对 `API_BASE=/api`；登录/注册 `POST { username, password }` → `{ token, refresh, user }`，`/auth/me/` 受保护、`/auth/logout/` 登出；认证全部走后端，无本地占位分支 |
+| `src/stores/auth.ts` | `AUTH_LOGIN_ENDPOINT` 等 | `'/auth/login/'` 等 | 相对 `API_BASE=/api`；登录/注册 `POST { username, password, invite_code? }` → `{ token, refresh, user }`，`/auth/me/` 受保护、`/auth/logout/` 登出；密码至少 8 位（登录不校验长度，注册 / 重置 / 改密校验）；`VITE_REGISTRATION_INVITE_REQUIRED=true` 时注册必填邀请码并显示输入框；认证全部走后端，无本地占位分支 |
 | `src/components/AIChatEntry.vue` | — | — | AI 助手面板：WebSocket 流式问答（左上角图标菜单：新建对话 / 历史记录；历史会话可进入继续聊 / 删除 / 返回）、回答来源展示、标题栏「设置」按钮（仅登录可见，打开 AISettingsModal） |
 | `src/composables/useAiChat.ts` | — | — | AI 流式对话 composable：WS 连接与重连（先取一次性 ticket，`?ticket=` 握手；4402 自动重取重连、4401 凭证过期引导重新登录）、token 流式渲染（done 以完整回复覆盖）、会话（thread_id）管理 |
 | `src/api/ai.ts` | — | — | AI 助手接口封装：WS 一次性连接票据（`/ai/ws-ticket/`）、问答（REST 兜底）、模型配置（读 / 存 / 测试）、知识库（全量重建无参 / 状态）、会话历史（列表 / 详情 / 删除），已全部接入真实后端（已移除 `ragIndexArticle` / `ragDeleteArticle`） |
@@ -239,8 +239,8 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 | 向量数据库 | Milvus（Docker standalone），独立数据库 `blogRAG`，版本化集合 `blog_chunks_v<unix_ts>`（活跃集合由 `.rag_active_collection.json` 指针确定，`.rag_embed_meta.json` 记录 `model` + `collection`；字段：`id VARCHAR(255)` 稳定主键 `{slug}:{chunk_index}` / slug / title / chunk_index / text / heading_path / tags / published_at / vector，COSINE + AUTOINDEX，Milvus Lite 用 FLAT） |
 | 结构化提取 | 后端 `blog/article_text.py` 从数据库原文提取 section（HTML 用 lxml：标题栈 / 围栏代码保留缩进 / 表格 / 图片 alt / 列表与引用前缀，丢弃 script/style；Markdown 用 markdown-it-py：保留标题层级 / 围栏代码 / 表格 / `$...$` 与 `$$...$$` 公式原文 / 图片 alt） |
 | 文档分块 | 每个 section（继承 `heading_path`）内用 LangChain `RecursiveCharacterTextSplitter`（chunk_size 500 / overlap 80，中文分隔符含换行、句号、问号等）；嵌入输入拼 `《标题》/小节路径\n原块`，落库 `text` 为原块原文；chunk 带 `heading_path / tags（JSON 字符串） / published_at` |
-| 混合检索 | BM25（`rank_bm25` + jieba 中文分词，过滤疑问词 / 虚词）与向量检索各取 Top 8，RRF 融合（k=60）后按 slug 去重（每篇最多 2 条）取 Top 4；最高相似度低于阈值（默认 0.35）视为未命中，另对英文 / 数字专名做主题区检查；检索结果携带元数据，`ai_graph` 检索后按数据库 `status=published` 过滤孤儿 / 草稿向量 |
-| 问答编排 | LangGraph 状态图：检索 → 命中则基于博客片段生成回答（上下文格式 `[片段i]《标题》/ 小节路径（日期 · 标签）\n正文…`；来源仅展示回答实际引用的文章）；未命中先表述「博客中没有找到相应内容」，再通过 Bing 网页搜索联网补充（附网页来源） |
+| 混合检索 | BM25（`rank_bm25` + jieba 中文分词，过滤疑问词 / 虚词）与向量检索各取 Top 8，RRF 融合（k=60）后按 slug 去重（每篇最多 2 条）取 Top 4；命中判定多信号融合：英文 / 数字专名主题区检查（最前）→ 向量 ≥ `AI_RAG_SCORE_THRESHOLD`（0.35）高置信命中，或向量 ≥ `AI_RAG_SCORE_THRESHOLD_LOW`（0.22）且 BM25 最高分 > 0、查询 token 覆盖率 ≥ `AI_RAG_BM25_COVERAGE_MIN`（0.5）的补充命中；返回 `best_sim / bm25_best / bm25_coverage / rrf_best` 信号字段；检索结果携带元数据，`ai_graph` 检索后按数据库 `status=published` 过滤孤儿 / 草稿向量；嵌入调用受 `AI_EMBED_DAILY_BUDGET` 日预算保护（超限提示「今日 AI 检索额度已用完，请明天再试」） |
+| 问答编排 | LangGraph 状态图：query rewrite（多轮才启用；单轮跳过；5 秒超时 / 异常 / 空白回退原问题；结果写入内部 `search_query` 不写入 messages）→ 检索（与联网搜索用改写问题）→ 命中则基于博客片段生成回答（上下文格式 `[片段i]《标题》/ 小节路径（日期 · 标签）\n正文…`；来源仅展示回答实际引用的文章）；未命中先表述「博客中没有找到相应内容」，再通过 Bing 网页搜索联网补充（附网页来源）；生成与拒答用原问题 |
 | 会话历史 | 全量消息由 checkpointer 按会话持久化（存 MySQL）；生成时将最近 6 条注入上下文（本轮提问自动去重） |
 
 **流式输出与对话记忆（WebSocket）**
@@ -258,7 +258,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 | 对话（兜底） | `POST /ai/chat/` | 登录；`{ message }` → `{ reply, sources, used_web }`（一次性返回，无记忆） |
 | 读取配置 | `GET /ai/config/` | 登录，读取自己的配置（API Key 打码返回） |
 | 保存配置 | `PUT /ai/config/` | 登录即可；**按用户隔离**保存自己的大模型配置，`api_key` 传空或原打码值表示不修改 |
-| 测试连通性 | `POST /ai/config/test/` | 登录即可；`{ model, base_url, api_key }` → `{ ok, detail }`（测试自己的配置；传 `kind: 'embed'` 可测固定嵌入模型） |
+| 测试连通性 | `POST /ai/config/test/` | 登录；`{ kind: 'llm', model, base_url, api_key }` → `{ ok, detail }`（测试自己的大模型配置，SSRF 校验 + 禁止跟随重定向）；`{ kind: 'embed' }` 测试全站固定嵌入模型**仅博主**可用（普通用户 403「仅博主可测试全站嵌入模型」） |
 | 重建知识库 | `POST /ai/rag/rebuild/` | 仅博主；无参（后端读取全部已发布文章原文 → 结构化提取 → 写入版本化影子集合校验 → 原子切换活跃指针；失败清理新集合，旧知识库不变） |
 | 知识库状态 | `GET /ai/rag/status/` | 仅博主；Milvus 连接 / 活跃集合名 `collection` / 文章数 / 分块数 / 已索引 slug |
 | 会话列表 | `GET /ai/threads/` | 登录；`{ threads: [{ id, title, updated_at }] }`（按最近活跃排序，最多 50 条） |
@@ -282,6 +282,8 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 - 联网搜索使用 Bing 网页搜索（免 Key），结果仅在知识库未命中时使用。
 - **配置权限**：所有登录用户都可以在设置弹窗配置自己的大模型（对话消耗各自账号的额度，互不影响）；知识库全量重建仅博主（`is_superuser`）可操作（嵌入额度由站点统一承担）。API Key 仅保存在后端数据库（按用户隔离），前端不回显明文。
 - **WebSocket 依赖**：后端以 ASGI（daphne）方式启动（`channels` / `daphne` 已加入 `requirements.txt`，`daphne` 置于 `INSTALLED_APPS` 首位后 `runserver` 自动接管）；生产部署需由反向代理（Nginx 等）将 `/ws/` 转发到 ASGI 服务（保留 Upgrade 头），`/api` 同理转发。
+- **成本与注册策略**：全站嵌入调用受 `AI_EMBED_DAILY_BUDGET`（默认 0=不限）日预算保护，超限时问答 / 重建返回「今日 AI 检索额度已用完，请明天再试」；公开注册可用后端 `ALLOW_REGISTRATION=false` 关闭，或用 `REGISTRATION_INVITE_CODE` 启用邀请码（前端设 `VITE_REGISTRATION_INVITE_REQUIRED=true` 显示邀请码输入框）；
+- **检索评测与自动化测试**：调阈值前先跑 `python manage.py eval_rag`（`_eval/rag_queries.jsonl`：8 命中 + 4 拒答，输出 TP/FP/FN/TN 与错例，`--strict` 有误判非零退出）；后端 `python manage.py test blog.tests -v 2` 共 93 项（外部依赖全部 mock，断网可跑），CI 见根目录 `.github/workflows/ci.yml`。
 
 ---
 
@@ -355,7 +357,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 **登录与 AI**
 
-- 登录/注册弹窗（`AuthModal`）：用户名 3-20 字符、密码至少 6 位，前端与后端双重校验；已接通 Django 真实认证，注册即自动登录并签发 7 天有效期 JWT，**无任何预置测试账号**，注册仅创建普通读者用户；博主身份由后端 `is_superuser`（超级管理员）决定（数据库开通，前端据此控制写文章 / 编辑 / 删除入口）。
+- 登录/注册弹窗（`AuthModal`）：用户名 3-20 字符、密码至少 8 位（注册 / 重置 / 改密校验长度，登录不校验长度），前端与后端双重校验（后端调用 Django 密码校验器拒绝常见 / 纯数字密码并返回中文原因）；`VITE_REGISTRATION_INVITE_REQUIRED=true` 时注册表单显示邀请码输入框；已接通 Django 真实认证，注册即自动登录并签发 7 天有效期 JWT，**无任何预置测试账号**，注册仅创建普通读者用户；博主身份由后端 `is_superuser`（超级管理员）决定（数据库开通，前端据此控制写文章 / 编辑 / 删除入口）。
 - 登录态持久化在 localStorage（键 `blog-auth-user`），刷新后由 `/api/auth/me` 校验 token；启动时若本地 token 已过期则直接清理不弹窗，服务端返回 401 时自动登出并弹登录窗引导重新登录。
 - 游客可浏览全部站点内容；点赞需登录（未登录点击点赞按钮会弹出登录/注册弹窗，登录成功后自动完成本次点赞；一个用户只能赞一次，重复点击仅提示）；点击 AI 入口会先弹出登录/注册弹窗，登录成功后自动打开 AI 面板。
 - AI 面板为 WebSocket 流式 RAG 问答（LangChain + LangGraph + Milvus 混合检索，未命中联网搜索），回答逐字流式渲染、下方展示来源（博客文章可点击跳转 / 网页新窗口外链）；对话记忆按会话持久化于服务端，左上角图标菜单支持「新建对话」与「历史记录」（历史会话可进入继续聊 / 删除，返回按钮回到对话）；标题栏另提供「设置」（打开模型 / 知识库配置弹窗）与「退出登录」（确认弹窗 `LogoutConfirmModal`，确认后清除登录态并关闭面板）入口，核心链路见 5.6 节。
@@ -415,7 +417,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 ## 9. 已知限制
 
 - 存量文章与旧版集合结构需由博主在「AI 设置 → 重建知识库」做一次全量收录 / 升级（嵌入模型已固定）；此后发布 / 编辑 / 下架 / 删除由后端 `IndexJob` 队列同步，需保持 `python manage.py run_index_worker` 常驻或配置定时 `--once` 任务。
-- 项目未配置自动化测试与 CI（前端无单测、后端 `tests.py` 为空），回归依赖手工验证。
+- 后端已配置自动化测试（`blog/tests/` 93 项，外部依赖全部 mock）与 CI（`.github/workflows/ci.yml`：后端测试 + 前端构建 / ESLint）；前端仍无单测，回归依赖构建与手工验证。
 - 生产部署需手工执行构建与 Nginx / ASGI 配置（详见根目录 README 的 FAQ Q8）；音乐上传仅做扩展名与大小校验，建议同时在 Nginx 层限制请求体大小。
 - 通道层默认单进程内存实现（memory），多 worker 部署需切换 redis 通道层（`CHANNEL_LAYER_BACKEND=redis`）。
 *（内容由AI生成，仅供参考）*

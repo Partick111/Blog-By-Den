@@ -2,6 +2,9 @@
 """LangGraph 问答编排（RAG 知识库 → 联网搜索），带对话记忆
 
 流程（对应需求：RAG 检索不到就先表述「博客没有相应内容」，再联网搜索）：
+0. rewrite    ：多轮追问时结合最近对话把本轮问题改写成可独立检索的 query
+               （单轮 / 规则快速通道跳过 LLM，超时或异常回退原问题；
+               只写入 state.search_query，不进入 messages 历史）；
 1. retrieve   ：混合检索博客知识库（BM25 + 向量，RRF 融合）；
 2. 命中阈值    ：generate   —— 基于博客文章片段生成回答（sources=博客文章）；
    未命中阈值  ：no_content —— 先表述「博客中没有找到相应内容」；
@@ -18,6 +21,7 @@ import json
 import logging
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from typing import Annotated, TypedDict
 
 import httpx
@@ -57,6 +61,22 @@ _BING_HEADERS = {
 
 # 对话历史注入条数上限（不含系统提示）
 HISTORY_LIMIT = 6
+# 多轮检索改写（query rewrite）：超时秒数 / 输出 token 上限 / 快速通道最短长度
+REWRITE_TIMEOUT = 5
+REWRITE_MAX_TOKENS = 80
+REWRITE_FAST_MIN_LEN = 15
+# 含指代 / 承接词的问题必须走 LLM 改写（避免丢失上文主题）
+_REWRITE_REF_WORDS = (
+    "它", "他", "她", "这个", "那个", "这些", "那些", "上面", "上述", "前面",
+    "继续", "还有", "那么", "刚才", "之前", "同样", "该", "此", "其", "这", "那", "呢",
+)
+REWRITE_PROMPT = """根据最近的对话，把用户最新的问题改写成一个不依赖上下文、可独立检索的问题。
+只输出改写后的问题本身，不要解释。若最新问题本身已经完整独立，原样输出。
+
+最近对话：
+{dialog}
+
+最新问题：{question}"""
 
 RAG_SYSTEM = """你是这个博客网站的 AI 助手。请基于下方检索到的博客文章片段回答访客的问题。
 要求：
@@ -82,6 +102,8 @@ class QAState(TypedDict, total=False):
     """
 
     messages: Annotated[list[AnyMessage], add_messages]
+    # 本轮检索用的改写后问题（仅内部状态，不写入 messages，不影响历史回看）
+    search_query: str
     docs: list
     has_context: bool
     notice: str
@@ -228,8 +250,80 @@ def _pick_sources(answer: str, docs: list) -> list[dict]:
 
 # ---------------- 图节点 ----------------
 
+def _search_query(state: QAState) -> str:
+    """检索用 query：rewrite 节点改写结果优先，缺失时回退本轮原问题"""
+    return str(state.get("search_query") or "").strip() or _current_question(state)
+
+
+def _format_dialog(messages: list) -> str:
+    """把最近对话拼成改写提示词用的多行文本"""
+    lines: list[str] = []
+    for msg in messages:
+        if isinstance(msg, HumanMessage):
+            role = "访客"
+        elif isinstance(msg, AIMessage):
+            role = "助手"
+        else:
+            continue
+        lines.append(f"{role}：{_content_text(msg)}")
+    return "\n".join(lines)
+
+
+def _invoke_rewrite(llm, prompt: str) -> str:
+    """调用大模型改写问题（限制 max_tokens；兼容未实现 bind 的测试替身）"""
+    bound = llm.bind(max_tokens=REWRITE_MAX_TOKENS) if hasattr(llm, "bind") else llm
+    return _content_text(bound.invoke(prompt))
+
+
+def _rewrite_question(llm, dialog: list, question: str) -> str:
+    """结合最近对话改写问题；超时 / 异常 / 空结果返回空串（由调用方回退原问题）"""
+    prompt = REWRITE_PROMPT.format(dialog=_format_dialog(dialog), question=question)
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        future = pool.submit(_invoke_rewrite, llm, prompt)
+        text = future.result(timeout=REWRITE_TIMEOUT)
+    except FutureTimeoutError:
+        logger.warning("rewrite 超时（>%ss），回退原问题：%s", REWRITE_TIMEOUT, question)
+        return ""
+    except Exception as e:  # noqa: BLE001
+        logger.warning("rewrite 失败（%s），回退原问题：%s", str(e)[:160], question)
+        return ""
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    text = str(text or "").strip().strip("\"'“”「」『』").strip()
+    if not text:
+        return ""
+    # 只取首行并限制长度，避免模型输出解释或超长内容污染检索
+    return text.splitlines()[0].strip()[:200]
+
+
+def _rewrite_node(llm):
+    """retrieve 前的 query rewrite 节点（多轮追问改写检索问题）"""
+
+    def rewrite(state: QAState) -> dict:
+        question = _current_question(state)
+        if not question:
+            return {"search_query": ""}
+        dialog = _dialog_messages(state)
+        # 无历史（单轮）：零额外成本，直接使用原问题
+        if not dialog:
+            return {"search_query": question}
+        # 规则快速通道：问题足够长且不含指代 / 承接词时本身已独立，无需改写
+        if len(question) >= REWRITE_FAST_MIN_LEN and not any(
+            word in question for word in _REWRITE_REF_WORDS
+        ):
+            return {"search_query": question}
+        rewritten = _rewrite_question(llm, dialog, question)
+        if not rewritten or rewritten == question:
+            return {"search_query": question}
+        logger.info("rewrite: %s → %s", question, rewritten)
+        return {"search_query": rewritten}
+
+    return rewrite
+
+
 def _retrieve_node(state: QAState) -> dict:
-    res = ai_rag.hybrid_search(_current_question(state))
+    res = ai_rag.hybrid_search(_search_query(state))
     docs = res.get("docs") or []
     # 过滤孤儿向量：只保留数据库中仍然存在且处于发布态的文章（草稿 / 已删除不参与问答）
     if docs:
@@ -321,7 +415,7 @@ def _no_content_node(state: QAState) -> dict:
 
 def _web_search_node(state: QAState) -> dict:
     try:
-        results = bing_search(_current_question(state))
+        results = bing_search(_search_query(state))
     except Exception as e:  # noqa: BLE001
         logger.warning("Bing 联网搜索失败：%s", e)
         results = []
@@ -377,17 +471,19 @@ def _web_answer_node(llm: ChatOpenAI):
 # ---------------- 图构建与入口 ----------------
 
 def build_graph(llm: ChatOpenAI, checkpointer=None):
-    """组装问答图：retrieve →（命中）generate /（未命中）no_content → web_search → web_answer
+    """组装问答图：rewrite → retrieve →（命中）generate /（未命中）no_content → web_search → web_answer
 
     传入 checkpointer 时启用对话记忆（按 thread_id 跨调用恢复 messages 历史）。
     """
     graph = StateGraph(QAState)
+    graph.add_node("rewrite", _rewrite_node(llm))
     graph.add_node("retrieve", _retrieve_node)
     graph.add_node("generate", _generate_node(llm))
     graph.add_node("no_content", _no_content_node)
     graph.add_node("web_search", _web_search_node)
     graph.add_node("web_answer", _web_answer_node(llm))
-    graph.add_edge(START, "retrieve")
+    graph.add_edge(START, "rewrite")
+    graph.add_edge("rewrite", "retrieve")
     graph.add_conditional_edges(
         "retrieve", _route, {"generate": "generate", "no_content": "no_content"}
     )

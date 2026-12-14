@@ -12,8 +12,10 @@
 """
 
 import logging
+import secrets
 import uuid
 
+from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
@@ -73,13 +75,26 @@ def auth_payload(user: User) -> dict:
 class RegisterView(APIView):
     """POST /api/auth/register/ 注册（仅普通读者账号，博主由后台开通）
 
-    入参：{ username, password, security_question, security_answer }
+    入参：{ username, password, security_question, security_answer, invite_code? }
     密保用于忘记密码时自助重置，答案仅存哈希（不存明文）。
+    注册策略（settings）：ALLOW_REGISTRATION=false 时返回 403；
+    REGISTRATION_INVITE_CODE 非空时必须携带一致 invite_code，否则 400。
     """
 
     throttle_scope = "auth-register"
 
     def post(self, request):
+        if not settings.ALLOW_REGISTRATION:
+            return Response(
+                {"detail": "当前站点已关闭注册"}, status=status.HTTP_403_FORBIDDEN
+            )
+        expected_code = str(settings.REGISTRATION_INVITE_CODE or "").strip()
+        if expected_code:
+            provided = str(request.data.get("invite_code") or "").strip()
+            if not provided or not secrets.compare_digest(provided, expected_code):
+                return Response(
+                    {"detail": "邀请码不正确"}, status=status.HTTP_400_BAD_REQUEST
+                )
         serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -642,7 +657,7 @@ class AIConfigTestView(APIView):
 
     请求：{ kind: 'llm' | 'embed', model, base_url, api_key }
     kind=llm：测试当前用户已保存（或本次提交）的大模型配置；
-    kind=embed：测试全站固定嵌入模型（请求参数忽略）；
+    kind=embed：测试全站固定嵌入模型（仅博主可用，普通用户 403；请求参数忽略）；
     （api_key 为空或为打码值时使用已保存的 Key，便于先保存再测试）
     响应：{ ok, detail }
     """
@@ -654,6 +669,10 @@ class AIConfigTestView(APIView):
     def post(self, request):
         kind = str(request.data.get("kind") or "llm")
         if kind == "embed":
+            # 嵌入模型使用全站唯一 Key，仅博主可测试，避免普通账号刷额度
+            denied = require_superuser(request, "仅博主可测试全站嵌入模型")
+            if denied:
+                return denied
             try:
                 embedder = ai_rag.make_embedder()
                 vector = embedder.embed_query("连接测试")

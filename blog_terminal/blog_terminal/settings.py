@@ -188,6 +188,13 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
+# ===== 账号注册策略 =====
+# 是否开放公开注册（默认 True）；设为 false 时 POST /api/auth/register/ 返回 403
+ALLOW_REGISTRATION = env.bool("ALLOW_REGISTRATION", default=True)
+# 注册邀请码（默认空=不校验）；非空时注册必须携带 invite_code 且一致
+REGISTRATION_INVITE_CODE = env("REGISTRATION_INVITE_CODE", default="").strip()
+
+
 
 # Internationalization
 # https://docs.djangoproject.com/en/6.0/topics/i18n/
@@ -299,6 +306,12 @@ AI_RAG_COLLECTION = env("AI_RAG_COLLECTION", default="blog_chunks")
 # 适配 text-embedding-3-small（该模型中文相似度整体低于 ada-002：实测高度相关 0.55+、
 # 中等相关 0.35-0.5、无关 <0.3）
 AI_RAG_SCORE_THRESHOLD = env.float("AI_RAG_SCORE_THRESHOLD", default=0.35)
+# 多信号融合命中判定（实现见 ai_rag.hybrid_search）：
+# - 高置信：向量相似度 >= AI_RAG_SCORE_THRESHOLD；
+# - 补充置信：向量 >= AI_RAG_SCORE_THRESHOLD_LOW，且 BM25 最高分 > 0、
+#   查询有效 token 在最高分 chunk 中的覆盖比例 >= AI_RAG_BM25_COVERAGE_MIN
+AI_RAG_SCORE_THRESHOLD_LOW = env.float("AI_RAG_SCORE_THRESHOLD_LOW", default=0.22)
+AI_RAG_BM25_COVERAGE_MIN = env.float("AI_RAG_BM25_COVERAGE_MIN", default=0.5)
 # 分块参数（RecursiveCharacterTextSplitter）
 AI_RAG_CHUNK_SIZE = env.int("AI_RAG_CHUNK_SIZE", default=500)
 AI_RAG_CHUNK_OVERLAP = env.int("AI_RAG_CHUNK_OVERLAP", default=80)
@@ -323,6 +336,9 @@ AI_EMBED_BASE_URL = env("AI_EMBED_BASE_URL", default="https://api.acedata.cloud/
 # acedata 不接受 token 数组输入（实测返回 500 No valid account found，字符串 input 正常），
 # 故默认关闭：直接发送原文字符串，兼容各家 OpenAI 兼容代理。
 AI_EMBED_CTX_LENGTH = env.bool("AI_EMBED_CTX_LENGTH", default=False)
+# 全局嵌入日预算：全站唯一嵌入 Key 每天最多调用次数（按自然日计，0=不限）；
+# 超限时问答 / 重建等嵌入调用直接拒绝并返回「今日 AI 检索额度已用完，请明天再试」
+AI_EMBED_DAILY_BUDGET = env.int("AI_EMBED_DAILY_BUDGET", default=0)
 
 # ===== 备用嵌入提供商（可选，主提供商故障时降级） =====
 # 启用条件：AI_EMBED_FALLBACK_ENABLED=True 且 AI_EMBED_FALLBACK_API_KEY 非空；

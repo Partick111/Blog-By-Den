@@ -35,7 +35,11 @@ const AUTH_DELETE_ACCOUNT_ENDPOINT = '/auth/delete-account/'
 /** 用户名 / 密码基础规则（AuthModal 复用同一套规则做前置校验） */
 export const USERNAME_MIN = 3
 export const USERNAME_MAX = 20
-export const PASSWORD_MIN = 6
+/** 密码最短长度（与后端 serializers.PASSWORD_MIN 及 Django 密码校验保持一致） */
+export const PASSWORD_MIN = 8
+/** 注册是否需要邀请码（构建时环境变量 VITE_REGISTRATION_INVITE_REQUIRED=true 开启） */
+export const REGISTRATION_INVITE_REQUIRED =
+  String(import.meta.env.VITE_REGISTRATION_INVITE_REQUIRED ?? '').toLowerCase() === 'true'
 /** 密保规则（注册必填；忘记密码时凭答案重置，后端同样校验） */
 export const SECURITY_ANSWER_MIN = 2
 export const SECURITY_ANSWER_MAX = 60
@@ -145,12 +149,15 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  function assertCredentials(username: string, password: string) {
+  function assertCredentials(username: string, password: string, checkPasswordLength = true) {
     if (!username || !password) throw new Error('请输入用户名与密码')
     if (username.length < USERNAME_MIN || username.length > USERNAME_MAX) {
       throw new Error(`用户名需为 ${USERNAME_MIN}-${USERNAME_MAX} 个字符`)
     }
-    if (password.length < PASSWORD_MIN) throw new Error(`密码至少 ${PASSWORD_MIN} 位`)
+    // 登录不强制新密码长度：老账号可能仍使用 8 位以下密码，以服务端校验为准
+    if (checkPasswordLength && password.length < PASSWORD_MIN) {
+      throw new Error(`密码至少 ${PASSWORD_MIN} 位`)
+    }
   }
 
   function applySession(session: {
@@ -205,7 +212,7 @@ export const useAuthStore = defineStore('auth', () => {
     captcha: CaptchaInput
   ): Promise<void> {
     const username = rawUsername.trim()
-    assertCredentials(username, rawPassword)
+    assertCredentials(username, rawPassword, false)
     if (!captcha.id || !captcha.text.trim()) throw new Error('请输入验证码')
 
     const data = await postAuth(AUTH_LOGIN_ENDPOINT, {
@@ -230,7 +237,8 @@ export const useAuthStore = defineStore('auth', () => {
     rawUsername: string,
     rawPassword: string,
     securityQuestion: string,
-    securityAnswer: string
+    securityAnswer: string,
+    inviteCode = ''
   ): Promise<void> {
     const username = rawUsername.trim()
     assertCredentials(username, rawPassword)
@@ -240,13 +248,17 @@ export const useAuthStore = defineStore('auth', () => {
     if (answer.length < SECURITY_ANSWER_MIN || answer.length > SECURITY_ANSWER_MAX) {
       throw new Error(`密保答案需为 ${SECURITY_ANSWER_MIN}-${SECURITY_ANSWER_MAX} 个字符`)
     }
+    const code = inviteCode.trim()
+    if (REGISTRATION_INVITE_REQUIRED && !code) throw new Error('请输入邀请码')
 
-    const data = await postAuth(AUTH_REGISTER_ENDPOINT, {
+    const payload: Record<string, unknown> = {
       username,
       password: rawPassword,
       security_question: question,
       security_answer: answer
-    })
+    }
+    if (code) payload.invite_code = code
+    const data = await postAuth(AUTH_REGISTER_ENDPOINT, payload)
     applySession({
       username: data.user?.username ?? username,
       token: data.token,

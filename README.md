@@ -60,7 +60,7 @@
 | 数据库 | MySQL（mysqlclient；django-environ 支持 `.env` 覆盖连接参数） |
 | 向量库 | Milvus standalone（pymilvus 3.x；AUTOINDEX + COSINE） |
 | AI 编排 | LangChain + LangGraph（固定问答状态图 + 自研 Django ORM Checkpointer） |
-| 检索 | rank_bm25 + jieba（BM25 关键词通道）、向量通道、RRF 融合 |
+| 检索 | rank_bm25 + jieba（BM25 关键词通道）、向量通道、RRF 融合、专名门 + 多信号命中判定 |
 | 文本提取 | lxml（HTML）+ markdown-it-py（Markdown）：保留标题层级 / 围栏代码 / 表格 / 公式 / 图片 alt |
 | 联网搜索 | requests + lxml 解析 Bing 结果页（免 Key 直爬） |
 | 嵌入模型 | 全站固定 `openai:text-embedding-3-small`（1536 维，经 acedata 代理），用户不可配置 |
@@ -71,6 +71,7 @@
 
 ```
 blog/                          # 工作区根目录
+├── .github/workflows/ci.yml   # GitHub Actions：后端测试（MySQL service）+ 前端构建 / ESLint
 ├── blog/                      # 前端（详细说明见 blog/README.md）
 │   ├── src/
 │   │   ├── api/               # blog（文章 CRUD 接口）/ stats（统计）/ ai（AI 接口）/ client（axios 实例）
@@ -98,18 +99,23 @@ blog/                          # 工作区根目录
     │   ├── urls.py            # 应用路由（挂载于 /api/）
     │   ├── article_text.py    # 后端结构化提取（HTML lxml / Markdown markdown-it-py → ChunkDraft）
     │   ├── indexing.py        # IndexJob 编排（入队去重 / 载荷构建 / skip_locked 认领 / 重试）
-    │   ├── serializers.py     # 注册校验（3-20 用户名 / ≥6 密码）与用户序列化
+    │   ├── serializers.py     # 注册校验（3-20 用户名 / ≥8 位密码 + Django 密码校验器）与用户序列化
     │   ├── exceptions.py      # 统一错误格式 { "detail": "..." }
     │   ├── ws_ticket.py       # WebSocket 一次性连接票据（签发 / 消费，60 秒有效）
     │   ├── crypto.py          # 用户 API Key 加密存储（Fernet，密文 enc:v1: 前缀）
     │   ├── middleware.py      # WebSocket 一次性 ticket 认证（?ticket=）
+    │   ├── url_safety.py      # 大模型接口地址 SSRF 校验（HTTPS / 白名单 / 私有地址 / DNS）
     │   ├── routing.py         # WebSocket 路由（ws/ai/chat/）
     │   ├── consumers.py       # AI 对话消费器（start/token/done/error 帧协议）
     │   ├── management/commands/run_index_worker.py  # 后台 worker：消费 IndexJob（--once / --sleep）
-    │   ├── ai_rag.py          # RAG 知识库：结构化分块 / 嵌入 / 影子集合 / 混合检索
-    │   ├── ai_graph.py        # LangGraph 问答编排 + Bing 联网搜索
+    │   ├── management/commands/eval_rag.py          # 检索评测集回归（TP/FP/FN/TN；--file / --strict）
+    │   ├── ai_rag.py          # RAG 知识库：结构化分块 / 嵌入 / 影子集合 / 混合检索 / 多信号命中判定
+    │   ├── ai_graph.py        # LangGraph 问答编排（query rewrite → 检索 → 生成 / 联网）+ Bing 搜索
     │   ├── checkpointer.py    # Django ORM 版 LangGraph Checkpointer（对话记忆）
-    │   └── admin.py           # Admin：文章统计 / 点赞记录
+    │   ├── admin.py           # Admin：文章统计 / 点赞记录
+    │   └── tests/             # 自动化测试包（helpers + auth / articles / index_jobs / ai_config / rag / ws / ai_graph）
+    ├── _eval/
+    │   └── rag_queries.jsonl  # 检索评测集（8 条命中 + 4 条拒答）
     ├── deploy/
     │   └── blog-index-worker.service.example  # 索引 worker systemd 服务示例
     └── requirements.txt       # 后端依赖（含 markdown-it-py）
@@ -172,7 +178,18 @@ npm run preview    # 本地预览构建产物
 1. 注册账号（普通读者）或使用博主账号登录；
 2. 打开 AI 助手面板 → 标题栏「设置」→ 填写**自己的大模型**（选择厂商自动填接口地址，OpenAI 兼容协议）+ API Key → 点「测试连通性」；
 3. 确认后台 worker 已运行（`python manage.py run_index_worker`）；博主账号在设置弹窗「知识库」区块点「重建知识库」做一次全量收录（后端读取数据库已发布文章原文结构化提取，写入版本化影子集合校验后原子切换；旧版集合结构也由此升级）；此后发布 / 编辑 / 下架 / 删除文章由 `IndexJob` 队列自动同步向量库；
-4. 面板提问即走「知识库检索 → 未命中联网搜索」，回答逐字流式渲染、下方展示来源。
+4. 面板提问即走「知识库检索（多轮先改写追问）→ 未命中联网搜索」，回答逐字流式渲染、下方展示来源。
+
+### 4.6 自动化测试与 CI
+
+```bash
+cd blog_terminal
+python manage.py test blog.tests -v 2   # 93 项测试：MySQL 测试库自动建删，外部依赖全部 mock（断网可跑）
+python manage.py eval_rag               # 检索评测集回归（需 Milvus 与嵌入服务可用）；--strict 有误判则非零退出
+```
+
+- 后端测试包 `blog_terminal/blog/tests/`：`helpers.py` + `test_auth.py`（注册 / 验证码 / 登录 / 密保 / 改密 / 注销 / 限流）、`test_articles.py`（列表草稿隔离 / CRUD / 统计点赞 / IndexJob 入队）、`test_index_jobs.py`（入队去重 / 认领 / 重试 / worker `--once`）、`test_ai_config.py`（Key 加密打码 / SSRF / 连通性测试权限）、`test_rag.py`（结构化提取分块 / 专名门 / 命中融合 / 嵌入预算 / eval_rag）、`test_ws.py`（ticket / 4401·4402 / 会话归属 / 限流 / 流式帧）、`test_ai_graph.py`（query rewrite / 图节点 / 端到端）；
+- CI（`.github/workflows/ci.yml`，push / pull_request 触发）：backend job 使用 ubuntu-latest + MySQL 8 service + Python 3.13 运行 `blog.tests`；frontend job 使用 Node 20 执行 `npm ci`、`npm run build`、`npx eslint .`。
 
 ---
 
@@ -190,12 +207,17 @@ npm run preview    # 本地预览构建产物
 | `SIMPLE_JWT` | access 7 天 / refresh 30 天 / Bearer | 个人站点减少重登频率 |
 | `CORS_ALLOWED_ORIGIN_REGEXES` | localhost / 127.0.0.1 任意端口 | 前端经 Vite 代理时同源，不受跨域影响；直连 8080 时才需要 |
 | `MILVUS_URI` / `MILVUS_DB_NAME` / `AI_RAG_COLLECTION` | `127.0.0.1:19530` / `blogRAG` / `blog_chunks` | 向量库连接与集合名 |
-| `AI_RAG_SCORE_THRESHOLD` | `0.35` | 命中判定阈值（3-small 实测：高度相关 0.55+、中等 0.35-0.5、无关 <0.3） |
+| `AI_RAG_SCORE_THRESHOLD` | `0.35` | 向量高置信命中阈值（3-small 实测：高度相关 0.55+、中等 0.35-0.5、无关 <0.3）；与下方 BM25 补充信号做多信号融合判定 |
+| `AI_RAG_SCORE_THRESHOLD_LOW` | `0.22` | 多信号融合的向量下界：向量 ≥ 此值且 BM25 关键词命中时也判命中 |
+| `AI_RAG_BM25_COVERAGE_MIN` | `0.5` | BM25 补充命中的查询 token 覆盖率下限（查询有效 token 在最高分 chunk 中的覆盖比例） |
 | `AI_RAG_CHUNK_SIZE` / `AI_RAG_CHUNK_OVERLAP` | `500` / `80` | 分块参数 |
 | `AI_RAG_TOP_K` | `4` | 混合检索融合后取前 N 条作为上下文 |
 | `AI_EMBED_MODEL` | `openai:text-embedding-3-small` | **全站固定**，用户不可配置（见 5.5 注意事项） |
 | `AI_EMBED_API_KEY` / `AI_EMBED_BASE_URL` | acedata 代理 | base_url 只填根地址 `https://api.acedata.cloud/openai` |
 | `AI_EMBED_CTX_LENGTH` | `False` | 关闭 LangChain 的 tiktoken token 数组输入（acedata 只接受字符串，见 5.5 踩坑记录） |
+| `AI_EMBED_DAILY_BUDGET` | `0`（不限） | 全局嵌入日预算：按自然日 cache 计数，超限返回「今日 AI 检索额度已用完，请明天再试」且不调用外部嵌入 |
+| `ALLOW_REGISTRATION` | `True` | 是否开放公开注册；设 `false` 时注册接口返回 403「当前站点已关闭注册」 |
+| `REGISTRATION_INVITE_CODE` | 空（不校验） | 非空时注册必须携带 `invite_code` 且一致，否则 400「邀请码不正确」 |
 | `AI_LLM_ALLOWED_HOSTS` | 6 家预置厂商域名 | 大模型接口地址白名单（SSRF 防护，命中直接放行，不解析 DNS） |
 | `AI_LLM_ALLOW_PRIVATE_HOSTS` | 跟随 `DEBUG` | 是否允许接口地址指向内网 / 本机（本地 Ollama）；生产默认禁止并强制 HTTPS |
 | `AI_CONFIG_ENCRYPTION_KEY` | 空（生产必填） | 用户 API Key 加密密钥（Fernet，密文以 `enc:v1:` 前缀落库；`DEBUG=False` 启动校验要求非空；本地开发也需配置后才能保存 / 读取 Key） |
@@ -223,7 +245,7 @@ npm run preview    # 本地预览构建产物
 
 | 接口 | 权限 | 说明 |
 | --- | --- | --- |
-| `POST /api/auth/register/` | 公开 | 注册普通读者（用户名 3-20、密码 ≥6、大小写不敏感查重），201 返回 `{ token, refresh, user }` |
+| `POST /api/auth/register/` | 公开（可关闭） | 注册普通读者（用户名 3-20、密码 ≥8 并经 Django 密码校验器检查常见 / 纯数字密码、大小写不敏感查重）；`ALLOW_REGISTRATION=false` 时 403，配置 `REGISTRATION_INVITE_CODE` 时须携带 `invite_code`（否则 400）；201 返回 `{ token, refresh, user }` |
 | `POST /api/auth/login/` | 公开 | 登录（用户名大小写不敏感） |
 | `GET /api/auth/me/` | 登录 | 当前用户 `{ id, username, is_superuser }` |
 | `POST /api/auth/logout/` | 公开 | 无状态登出（前端清除本地 token 即完成） |
@@ -261,7 +283,7 @@ npm run preview    # 本地预览构建产物
 | `POST /api/ai/ws-ticket/` | 登录 | 签发 WebSocket 一次性连接票据（60 秒内有效、用后即焚，30 次/分钟）；响应 `{ ticket, expires_in }` |
 | `POST /api/ai/chat/` | 登录 | 同步单轮兜底问答（无记忆）；`{ message }` → `{ reply, sources, used_web }` |
 | `GET / PUT /api/ai/config/` | 登录 | 读 / 存**自己的**大模型配置（按用户隔离；Key 加密存储、打码返回，提交空值或原打码值视为不修改；接口地址做 SSRF 校验：仅厂商预设域名或公网 HTTPS，见 `blog/url_safety.py`） |
-| `POST /api/ai/config/test/` | 登录 | 连通性测试：`{ kind: 'llm' \| 'embed', ... }` → `{ ok, detail }`（embed 测试全站固定嵌入模型；llm 先做 SSRF 校验再外呼，禁止跟随重定向） |
+| `POST /api/ai/config/test/` | 登录（embed 仅博主） | 连通性测试：`{ kind: 'llm' \| 'embed', ... }` → `{ ok, detail }`；`llm` 先做 SSRF 校验再外呼并禁止跟随重定向（消耗用户自己的 Key）；`embed` 测试全站固定嵌入模型仅博主可用，普通用户 403「仅博主可测试全站嵌入模型」 |
 | `POST /api/ai/rag/rebuild/` | 博主 | 无参；后端读取数据库全部已发布文章原文 → 结构化提取 → 向量化 → 写入版本化影子集合（数量 + 抽样检索校验）→ 原子切换活跃指针；失败清理新集合，旧知识库不变；无已发布文章返回 400 |
 | `GET /api/ai/rag/status/` | 博主 | 知识库状态（`milvus_ok / collection_exists / collection / chunks / articles / slugs`） |
 | `GET /api/ai/threads/` | 登录 | 会话列表（≤50 条，按最近活跃排序） |
@@ -285,7 +307,7 @@ npm run preview    # 本地预览构建产物
 
 ### 5.5 AI 助手：RAG 问答系统（核心）
 
-整体链路：`提问 → 混合检索（向量 + BM25）→ 命中判定 → 命中：基于文章片段生成回答；未命中：先声明「博客中没有找到相应内容」→ Bing 联网搜索 → 基于搜索结果生成回答`。全程流式输出，回答附来源。
+整体链路：`提问 → query rewrite（多轮才启用）→ 混合检索（向量 + BM25）→ 命中判定 → 命中：基于文章片段生成回答；未命中：先声明「博客中没有找到相应内容」→ Bing 联网搜索 → 基于搜索结果生成回答`。全程流式输出，回答附来源。
 
 #### ① 知识库索引管线（article_text.py / indexing.py / ai_rag.py）
 
@@ -313,17 +335,22 @@ npm run preview    # 本地预览构建产物
 - BM25 通道：jieba 中文分词（**过滤「都 / 有 / 哪些」等疑问词、虚词**，避免噪声命中无关文章）→ Top 8；语料 = 标题 + 分块文本，内存缓存（索引变更即失效，线程锁保护）；
 - RRF 融合（k=60）：同一 slug + 块号合并计分；每篇最多 2 条（避免单篇霸榜）；取 Top 4 作为生成上下文；
 - 返回元数据：检索结果携带 `heading_path / tags`（JSON 字符串）`/ published_at`（旧 schema 集合自动省略）；`ai_graph._retrieve_node` 在检索后按数据库 `status=published` 过滤孤儿 / 草稿向量，过滤后为空走未命中（`has_content=False`）；
-- 命中判定（两道关）：
-  1. 向量最高相似度 ≥ `AI_RAG_SCORE_THRESHOLD`（0.35）；
-  2. **英文 / 数字专名主题区检查**：查询中的英文 / 数字词（如软件名 cubase）必须出现在某篇文章的「标题 + 块首 80 字」内，否则直接判定「博客没有相应内容」——防止笼统语义相似误召回（实测 "cubase的基本使用" 与剪映文章相似度 0.47；中文同义词如「分块」≈「切分」不做此检查，交给阈值判断）。
+- 命中判定（多信号融合，返回 `best_sim / bm25_best / bm25_coverage / rrf_best` 信号字段）：
+  1. **英文 / 数字专名主题区检查（最前）**：查询中的英文 / 数字词（如软件名 cubase）必须出现在某篇文章的「标题 + 块首 80 字」内，否则直接判定「博客没有相应内容」——防止笼统语义相似误召回（实测 "cubase的基本使用" 与剪映文章相似度 0.47；中文同义词如「分块」≈「切分」不做此检查，交给阈值判断）；
+  2. **高置信向量**：`strong_vector = best_sim >= AI_RAG_SCORE_THRESHOLD`（0.35）；
+  3. **BM25 补充置信**：`keyword_hit = bm25_best > 0 and bm25_coverage >= AI_RAG_BM25_COVERAGE_MIN`（0.5，查询有效 token 在最高分 chunk 中的覆盖率）；与 `weak_vector_ok = best_sim >= AI_RAG_SCORE_THRESHOLD_LOW`（0.22）同时满足也判命中（挽回型号编号 / 专有名词精确命中但向量偏低）；
+  - 最终 `has_content = strong_vector or (weak_vector_ok and keyword_hit)`；
+- 嵌入日预算：`AI_EMBED_DAILY_BUDGET`（默认 0=不限）> 0 时在 cache 键 `ai:embed_budget:{YYYYMMDD}` 按自然日计数，超限抛 `RAGConfigError`「今日 AI 检索额度已用完，请明天再试」（REST 400 / WS `error` 帧），不调用外部嵌入；
+- 评测集回归：`blog_terminal/_eval/rag_queries.jsonl`（8 条命中 + 4 条拒答）配合 `python manage.py eval_rag [--file ...] [--strict]` 输出 `TP/FP/FN/TN` 与漏召回 / 文章不符 / 误召回错例，调阈值前先跑评测集。
 
 #### ③ 问答编排图（ai_graph.py，LangGraph 固定状态图）
 
 ```
-START → retrieve ──(命中)──▶ generate ──▶ END
-             └──(未命中)──▶ no_content ──▶ web_search ──▶ web_answer ──▶ END
+START → rewrite ──▶ retrieve ──(命中)──▶ generate ──▶ END
+                        └──(未命中)──▶ no_content ──▶ web_search ──▶ web_answer ──▶ END
 ```
 
+- `rewrite`：多轮检索前用最近对话把追问改写为可独立检索的问题，写入图状态 `search_query`（仅内部状态，不写入 messages，历史回看不含改写结果）：无历史跳过 LLM（零额外成本）；历史非空但问题长度 ≥15 字且不含指代词（它 / 这个 / 上面 / 继续 / 呢 等）走快速通道跳过；调用 `llm.bind(max_tokens=80).invoke(...)` 非流式，5 秒超时 / 异常 / 空白 / 与原问题相同均回退原问题并记 WARNING；成功记录 `rewrite: 原问题 → 改写后问题`；`retrieve` 与 `web_search` 使用改写问题，生成 / 拒答仍用原问题；
 - `generate`：上下文按 `[片段i]《标题》/ 小节路径（日期 · 标签）\n正文…` 拼装（多标签用顿号、旧字段缺省自动省略）；RAG_SYSTEM 提示词——只依据片段作答、用《标题》形式提及真正参考的文章、忽略无关片段；
 - `no_content`：生成「关于「×」，博客中没有找到相应内容。」前缀；`web_answer` 以该前缀开篇（搜索无结果时返回「联网搜索也暂时没有找到有效信息，你可以换个说法再问我一次。」）；
 - 设计取舍：保留固定状态图（而非 create_agent + tools 的自主 Agent），流程可控、行为可测，便于针对检索 / 生成环节分别调优。
@@ -353,15 +380,15 @@ LangGraph `astream`（`stream_mode=["messages","updates"]`）：仅转发 genera
 | 角色 | 判定 | 能力 |
 | --- | --- | --- |
 | 游客 | 未登录 | 浏览全部站点内容、统计读取、浏览量计数 |
-| 登录用户 | 任意账号 | 点赞（一人一赞）、AI 对话（消耗**自己**配置的大模型额度）、配置自己的模型、会话管理、知识库状态查看 |
-| 博主 | `is_superuser` | 上方全部 + 文章发布 / 编辑 / 删除、音乐上传、知识库全量重建（索引同步由后端 IndexJob 队列 + worker 自动完成；前端据此控制入口显隐，权限最终由后端校验） |
+| 登录用户 | 任意账号 | 点赞（一人一赞）、AI 对话（消耗**自己**配置的大模型额度）、配置 / 测试自己的大模型、会话管理；不可测试全站嵌入模型（`kind: embed` 返回 403） |
+| 博主 | `is_superuser` | 上方全部 + 文章发布 / 编辑 / 删除、音乐上传、知识库全量重建、测试全站嵌入模型（索引同步由后端 IndexJob 队列 + worker 自动完成；前端据此控制入口显隐，权限最终由后端校验） |
 
-注册仅创建普通读者；博主由后台 `createsuperuser` 开通。AI 配置按用户隔离（互不影响）；嵌入模型全站固定，其调用额度由站点统一承担。
+注册仅创建普通读者；博主由后台 `createsuperuser` 开通。AI 配置按用户隔离（互不影响）；嵌入模型全站固定，其调用额度由站点统一承担并受 `AI_EMBED_DAILY_BUDGET` 保护。注册策略：`ALLOW_REGISTRATION=false` 关闭公开注册；设置 `REGISTRATION_INVITE_CODE` 后注册需携带一致的邀请码（前端 `VITE_REGISTRATION_INVITE_REQUIRED=true` 时显示邀请码输入框）。
 
 ### 5.7 错误处理约定
 
 - 所有非 2xx 响应统一为 `{ "detail": "可读提示" }`（`blog/exceptions.py` 全局处理，校验 / 鉴权错误拍平）；
-- 状态码约定：`400` 参数 / 配置错误（如未配置大模型）、`401` 未认证或登录过期、`403` 非博主操作知识库、`502` 嵌入 / Milvus / 大模型运行时错误；
+- 状态码约定：`400` 参数 / 配置错误（如未配置大模型、邀请码错误、嵌入日预算超限「今日 AI 检索额度已用完，请明天再试」）、`401` 未认证或登录过期、`403` 非博主操作知识库 / 测试全站嵌入模型 / 站点关闭注册、`502` 嵌入 / Milvus / 大模型运行时错误；
 - API Key 加解密：解密失败（如更换 `AI_CONFIG_ENCRYPTION_KEY`）时测试接口返回 `{ ok: false, detail }`、摘要 / 对话 / 流式返回明确中文提示要求重新保存 Key，不阻塞 GET 配置等其他请求；
 - 前端 axios 响应拦截器读取 `detail` 展示；`401` 自动清除登录态并弹登录窗（WebSocket 的 4401 同义处理；4402 票据失效不清登录态，自动重取重连）。
 
@@ -403,7 +430,7 @@ OpenAI 兼容 SDK 的 `base_url` 只填根地址（如 `https://api.deepseek.com
 
 **Q4：为什么 AI 回答下方只有一两篇来源？为什么有时提示「博客中没有找到相应内容」？**
 
-来源只展示回答中**实际引用过**的文章（避免无关片段混入），一篇未提时兜底展示相似度最高的一篇——这是设计行为。提示「没有找到相应内容」说明检索两道判定（相似度阈值 0.35 + 英文专名主题区检查）均未通过，随后会自动联网搜索补充。
+来源只展示回答中**实际引用过**的文章（避免无关片段混入），一篇未提时兜底展示相似度最高的一篇——这是设计行为。提示「没有找到相应内容」说明检索命中判定均未通过（英文专名主题区检查；向量高置信阈值 0.35；以及向量 ≥0.22 且 BM25 覆盖率 ≥0.5 的补充命中），随后会自动联网搜索补充。
 
 **Q5：Milvus 没启动会怎样？**
 
@@ -411,7 +438,7 @@ OpenAI 兼容 SDK 的 `base_url` 只填根地址（如 `https://api.deepseek.com
 
 **Q6：为什么项目里没有 `.env`？**
 
-`.env` 含凭证且已被 `.gitignore` 忽略，仓库只提供模板 `blog_terminal/.env.example`。前端经 Vite 代理访问 127.0.0.1:8080 无需环境变量；后端本地开发需先 `copy .env.example .env` 并显式写 `DJANGO_DEBUG=true`（`DEBUG` 默认 `False`），配置 `AI_CONFIG_ENCRYPTION_KEY`（用户 API Key 加密密钥，未配置时无法保存 / 读取用户 Key），数据库连接默认走本地 MySQL，AI 嵌入等配置按需在 `blog_terminal/.env` 覆盖（`MYSQL_*` / `MILVUS_*` / `AI_EMBED_*` 等）；前端 `.env` 可设 `VITE_API_BASE_URL` / `VITE_DEV_PROXY_TARGET`。
+`.env` 含凭证且已被 `.gitignore` 忽略，仓库只提供模板 `blog_terminal/.env.example`。前端经 Vite 代理访问 127.0.0.1:8080 无需环境变量；后端本地开发需先 `copy .env.example .env` 并显式写 `DJANGO_DEBUG=true`（`DEBUG` 默认 `False`），配置 `AI_CONFIG_ENCRYPTION_KEY`（用户 API Key 加密密钥，未配置时无法保存 / 读取用户 Key），数据库连接默认走本地 MySQL，AI 嵌入等配置按需在 `blog_terminal/.env` 覆盖（`MYSQL_*` / `MILVUS_*` / `AI_EMBED_*` 等）；注册策略（`ALLOW_REGISTRATION` / `REGISTRATION_INVITE_CODE`）与嵌入日预算（`AI_EMBED_DAILY_BUDGET`）同样可在 `.env` 配置；前端 `.env` 可设 `VITE_API_BASE_URL` / `VITE_DEV_PROXY_TARGET` / `VITE_REGISTRATION_INVITE_REQUIRED`。
 
 **Q7：文章内容在哪里改？写文章发布的内容会丢失吗？**
 
@@ -421,15 +448,16 @@ OpenAI 兼容 SDK 的 `base_url` 只填根地址（如 `https://api.deepseek.com
 
 1. 前端 `npm run build` 后用 Nginx 托管 `dist/`，history 路由需 `try_files $uri $uri/ /index.html;`；
 2. 反向代理 `/api` 与 `/ws` 到 ASGI 服务（WS 需保留 `Upgrade` / `Connection` 头）；
-3. 后端 `.env` 保持 `DJANGO_DEBUG=false`（默认值），配置随机长字符串 `DJANGO_SECRET_KEY`（≥32 位且不能以 `django-insecure` 开头）、`AI_CONFIG_ENCRYPTION_KEY` 与 `AI_EMBED_API_KEY`——`DEBUG=False` 启动时会做生产配置校验，缺项直接拒绝启动并给出中文原因；从旧版本升级时先配好 `AI_CONFIG_ENCRYPTION_KEY` 再执行 `python manage.py migrate`（迁移 0012 会把 `ai_config` 存量明文 Key 加密，执行前建议备份该表；更换该密钥后旧密文无法解开，用户需在 AI 设置中重新保存 Key）；域名相关项 `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` / `DJANGO_SECURE_COOKIES` 仍须按实际域名手工收紧；多进程 ASGI 部署时设 `CHANNEL_LAYER_BACKEND=redis` 并配置 `CHANNEL_REDIS_URL`（需安装 channels-redis）。
+3. 后端 `.env` 保持 `DJANGO_DEBUG=false`（默认值），配置随机长字符串 `DJANGO_SECRET_KEY`（≥32 位且不能以 `django-insecure` 开头）、`AI_CONFIG_ENCRYPTION_KEY` 与 `AI_EMBED_API_KEY`——`DEBUG=False` 启动时会做生产配置校验，缺项直接拒绝启动并给出中文原因；从旧版本升级时先配好 `AI_CONFIG_ENCRYPTION_KEY` 再执行 `python manage.py migrate`（迁移 0012 会把 `ai_config` 存量明文 Key 加密，执行前建议备份该表；更换该密钥后旧密文无法解开，用户需在 AI 设置中重新保存 Key）；域名相关项 `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` / `DJANGO_SECURE_COOKIES` 仍须按实际域名手工收紧；多进程 ASGI 部署时设 `CHANNEL_LAYER_BACKEND=redis` 并配置 `CHANNEL_REDIS_URL`（需安装 channels-redis）。公开部署还建议按额度设置 `AI_EMBED_DAILY_BUDGET`，并按需关闭注册（`ALLOW_REGISTRATION=false`）或启用 `REGISTRATION_INVITE_CODE`（前端同步设 `VITE_REGISTRATION_INVITE_REQUIRED=true` 显示邀请码输入框）。
 4. AI 知识库索引依赖后台 worker：部署后端后先执行 `python manage.py migrate`（含 `0013_indexjob`），再按 `blog_terminal/deploy/blog-index-worker.service.example` 配置并启动 `python manage.py run_index_worker`（或 systemd timer / cron 定时 `--once`）；需安装新依赖 `markdown-it-py>=3.0`（`pip install -r requirements.txt`）；从旧版本升级时，首次启动后由博主在 AI 设置点击一次「重建知识库」把旧版集合升级为新 schema（版本化影子集合 + 稳定主键 + 元数据字段）。
 
 ---
 
 ## 8. 已知限制与后续方向
 
-- 项目未配置自动化测试与 CI（后端 `tests.py` 为空、前端无单测），回归依赖手工验证；
+- 后端已配置自动化测试（`blog/tests/` 93 项，外部依赖全部 mock，断网可跑）与 GitHub Actions CI（`.github/workflows/ci.yml`：backend job 跑 `manage.py test blog.tests -v 2`，frontend job 跑 `npm run build` + `npx eslint .`）；前端仍无单测。检索阈值 / 融合参数调优请用 `python manage.py eval_rag` 回归评测集（需 Milvus 与嵌入服务可用）；
 - AI 知识库同步依赖后台 worker 常驻（或定时 `--once` 任务），worker 未运行时新发布 / 修改的文章要等 worker 启动后才进入向量库；
+- 嵌入日预算默认 0（不限），公开部署建议按额度设置 `AI_EMBED_DAILY_BUDGET`，并按运营需要设置 `ALLOW_REGISTRATION=false` 或 `REGISTRATION_INVITE_CODE`；
 - 安全默认值已收紧（`DEBUG` 默认 `False`，`DEBUG=False` 时对 `DJANGO_SECRET_KEY` / `AI_CONFIG_ENCRYPTION_KEY` / `AI_EMBED_API_KEY` 做启动校验），但域名相关的 `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` / `DJANGO_SECURE_COOKIES` 暂缓纳入启动校验，生产部署仍须按 FAQ Q8 手工收紧；
 - 通道层默认单进程内存实现（memory），多 worker 部署需切换 redis 通道层；
 - 文章列表搜索为数据库 LIKE 匹配（标题 / 摘要 / slug），文章量级增大后可考虑全文索引或搜索引擎。

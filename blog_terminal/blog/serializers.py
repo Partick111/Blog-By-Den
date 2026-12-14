@@ -5,6 +5,8 @@ import re
 import time
 
 from django.contrib.auth.models import User
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from .models import AboutContent, Article, LifeRecord, Project, ShareLink
@@ -12,11 +14,24 @@ from .models import AboutContent, Article, LifeRecord, Project, ShareLink
 # 与前端 AuthModal / auth store 保持一致的校验规则
 USERNAME_MIN = 3
 USERNAME_MAX = 20
-PASSWORD_MIN = 6
+PASSWORD_MIN = 8
 # 密保（注册时必填，忘记密码时凭答案找回）
 SECURITY_QUESTION_MAX = 100
 SECURITY_ANSWER_MIN = 2
 SECURITY_ANSWER_MAX = 60
+
+
+def _validate_password_strength(password: str) -> str:
+    """统一调用 Django AUTH_PASSWORD_VALIDATORS（长度 / 常见密码 / 纯数字等）
+
+    失败抛 DRF ValidationError（取首条中文消息，全局异常处理器转为 {detail}）。
+    """
+    try:
+        validate_password(password, user=None)
+    except DjangoValidationError as e:
+        message = e.messages[0] if e.messages else "密码强度不符合要求"
+        raise serializers.ValidationError(message) from e
+    return password
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -32,7 +47,10 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class RegisterSerializer(serializers.Serializer):
-    """注册入参校验：用户名 3-20 字符、唯一；密码 ≥6 位；密保问题 + 答案必填"""
+    """注册入参校验：用户名 3-20 字符、唯一；密码 ≥8 位且通过 Django 密码校验；密保必填
+
+    invite_code 仅在服务端开启邀请码时由视图校验（默认允许为空）。
+    """
 
     username = serializers.CharField(
         min_length=USERNAME_MIN,
@@ -75,12 +93,23 @@ class RegisterSerializer(serializers.Serializer):
             "max_length": f"密保答案需为 {SECURITY_ANSWER_MIN}-{SECURITY_ANSWER_MAX} 个字符",
         },
     )
+    invite_code = serializers.CharField(
+        max_length=100,
+        required=False,
+        allow_blank=True,
+        trim_whitespace=True,
+        write_only=True,
+        error_messages={"max_length": "邀请码格式不正确"},
+    )
 
     def validate_username(self, value: str) -> str:
         # 大小写不敏感查重，避免 Admin / Abc 被视为两个账号
         if User.objects.filter(username__iexact=value).exists():
             raise serializers.ValidationError("该用户名已被注册")
         return value
+
+    def validate_password(self, value: str) -> str:
+        return _validate_password_strength(value)
 
 
 class ResetPasswordSerializer(serializers.Serializer):
@@ -107,6 +136,9 @@ class ResetPasswordSerializer(serializers.Serializer):
         },
     )
 
+    def validate_new_password(self, value: str) -> str:
+        return _validate_password_strength(value)
+
 
 class ChangePasswordSerializer(serializers.Serializer):
     """修改密码入参：当前密码 + 新密码（登录后可用）"""
@@ -124,6 +156,9 @@ class ChangePasswordSerializer(serializers.Serializer):
             "min_length": f"密码至少 {PASSWORD_MIN} 位",
         },
     )
+
+    def validate_new_password(self, value: str) -> str:
+        return _validate_password_strength(value)
 
 
 class DeleteAccountSerializer(serializers.Serializer):

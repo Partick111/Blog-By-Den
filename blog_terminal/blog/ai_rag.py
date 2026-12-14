@@ -35,6 +35,7 @@ from pathlib import Path
 
 import jieba
 from django.conf import settings
+from django.core.cache import cache
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pymilvus import DataType, MilvusClient
 from rank_bm25 import BM25Okapi
@@ -62,6 +63,8 @@ _BM25_STOPWORDS = frozenset(
     "的 了 是 我 你 他 她 它 这 那 都 有 哪些 哪个 哪里 什么 怎么 为什么 如何 吗 呢 吧 呀 "
     "和 与 或 及 一个 一下 一次 请问 告诉 就是 然后 现在".split()
 )
+# 嵌入调用全局日预算的 cache key 前缀（按自然日 YYYYMMDD）
+EMBED_BUDGET_KEY_PREFIX = "ai:embed_budget:"
 
 
 class RAGConfigError(Exception):
@@ -271,16 +274,34 @@ def make_embedder():
         raise RAGError(f"嵌入模型初始化失败：{e}") from e
 
 
+def _consume_embed_budget() -> None:
+    """全局嵌入日预算（防全站唯一 Key 被批量注册滥用）：0 表示不限
+
+    计数存 Django cache（key 按自然日区分）；超限抛 RAGConfigError，
+    在调用外部嵌入前就拦截，不消耗额度。多进程精确计数需共享 cache（Redis）。
+    """
+    budget = int(getattr(settings, "AI_EMBED_DAILY_BUDGET", 0) or 0)
+    if budget <= 0:
+        return
+    key = f"{EMBED_BUDGET_KEY_PREFIX}{time.strftime('%Y%m%d')}"
+    used = int(cache.get(key) or 0)
+    if used >= budget:
+        raise RAGConfigError("今日 AI 检索额度已用完，请明天再试")
+    cache.set(key, used + 1, timeout=2 * 24 * 3600)
+
+
 def _with_embed(action: str, fn, space: str | None = None):
     """按优先级调用嵌入提供商，失败自动切换下一个（仅限同一向量空间）
 
     - 失败即标记冷却（ai_embed.mark_failure），冷却期内不再被选中；
     - 成功即解除冷却（mark_success）；
+    - 全局嵌入日预算（settings.AI_EMBED_DAILY_BUDGET）超限时直接拒绝，不外呼；
     - 全部不可用时抛 RAGError，附带最后一个错误便于排查。
     """
     space = space or current_space()
     if not ai_embed.providers():
         raise RAGConfigError("嵌入模型未配置：请先在 .env 填写 AI_EMBED_API_KEY")
+    _consume_embed_budget()
     last_error: Exception | None = None
     for provider in ai_embed.candidates(space):
         try:
@@ -947,23 +968,59 @@ def _hit_to_doc(hit) -> dict:
     }
 
 
+def _empty_search_result(
+    best_sim: float = 0.0, bm25_best: float = 0.0, bm25_coverage: float = 0.0
+) -> dict:
+    """检索无结果时的统一返回（保留全部信号字段，便于评测与调试）"""
+    return {
+        "docs": [],
+        "has_content": False,
+        "best_sim": round(best_sim, 4),
+        "bm25_best": round(bm25_best, 4),
+        "bm25_coverage": round(bm25_coverage, 4),
+        "rrf_best": 0.0,
+    }
+
+
+def _bm25_signal(
+    scores, order: list[int], corpus_docs: list[dict], tokens: list[str]
+) -> tuple[float, float]:
+    """BM25 信号：最高正向分 + 查询有效 token 在最高分 chunk 中的覆盖比例"""
+    top_positive = [idx for idx in order if float(scores[idx]) > 0]
+    if not top_positive or not tokens:
+        return 0.0, 0.0
+    best_idx = top_positive[0]
+    best_score = float(scores[best_idx])
+    row = corpus_docs[best_idx]
+    # 与 _get_bm25 语料分词完全一致：标题 + 正文
+    doc_tokens = set(jieba.cut(f"{row.get('title') or ''} {row.get('text') or ''}"))
+    unique_tokens = list(dict.fromkeys(tokens))
+    matched = sum(1 for token in unique_tokens if token in doc_tokens)
+    return best_score, matched / len(unique_tokens)
+
+
 def hybrid_search(question: str, top_k: int | None = None) -> dict:
     """混合检索：向量（COSINE）+ BM25（jieba），RRF 融合
 
     返回 {"docs": [{slug,title,text,heading_path,tags,published_at,score,vector_sim}],
-          "has_content": bool, "best_sim": float}
-    has_content 以向量最高相似度与阈值（settings.AI_RAG_SCORE_THRESHOLD）比较判定；
-    低于阈值视为「博客没有相应内容」，由问答图转入联网搜索分支。
+          "has_content": bool, "best_sim": float,
+          "bm25_best": float, "bm25_coverage": float, "rrf_best": float}
+    命中判定（多信号融合，参数见 settings）：
+    - strong_vector：向量最高相似度 >= AI_RAG_SCORE_THRESHOLD（高置信）；
+    - keyword_hit：BM25 最高分 > 0 且查询 token 覆盖比例 >= AI_RAG_BM25_COVERAGE_MIN；
+    - weak_vector_ok：向量最高相似度 >= AI_RAG_SCORE_THRESHOLD_LOW（补充置信下限）；
+    - has_content = strong_vector or (weak_vector_ok and keyword_hit)；
+    专名门（英文 / 数字专名未出现在主题区）保留在最前，直接判未命中。
     """
     question = (question or "").strip()
     top_k = top_k or settings.AI_RAG_TOP_K
     if not question:
-        return {"docs": [], "has_content": False, "best_sim": 0.0}
+        return _empty_search_result()
 
     client = _client()
     collection = active_collection()
     if not client.has_collection(collection_name=collection):
-        return {"docs": [], "has_content": False, "best_sim": 0.0}
+        return _empty_search_result()
     _ensure_loaded(client, collection)
 
     query_vec = _with_embed("嵌入模型调用", lambda c: c.embed_query(question))
@@ -986,15 +1043,22 @@ def hybrid_search(question: str, top_k: int | None = None) -> dict:
     except Exception as e:  # noqa: BLE001
         raise RAGError(f"向量检索失败：{str(e)[:160]}") from e
 
-    # ② BM25 关键词检索（jieba 分词；过滤疑问词/虚词，避免噪声命中无关文章）
+    # ② BM25 关键词检索（jieba 分词；过滤疑问词/虚词与纯标点，避免噪声命中无关文章）
     bm25_docs: list[dict] = []
-    tokens = [t for t in jieba.cut(question) if t.strip() and t not in _BM25_STOPWORDS]
+    tokens = [
+        t
+        for t in jieba.cut(question)
+        if t.strip() and t not in _BM25_STOPWORDS and re.search(r"\w", t)
+    ]
     corpus_docs: list[dict] = []
+    bm25_best = 0.0
+    bm25_coverage = 0.0
     try:
         bm25, corpus_docs = _get_bm25(client)
         if bm25 is not None and tokens:
             scores = bm25.get_scores(tokens)
             order = sorted(range(len(scores)), key=lambda i: float(scores[i]), reverse=True)[:_RECALL_K]
+            bm25_best, bm25_coverage = _bm25_signal(scores, order, corpus_docs, tokens)
             for idx in order:
                 if float(scores[idx]) <= 0:
                     continue
@@ -1020,7 +1084,7 @@ def hybrid_search(question: str, top_k: int | None = None) -> dict:
     #    「主题区」（标题 + 块首 80 字）时，直接判「博客没有相应内容」——即使向量偶然相似
     #    （实测 "cubase的基本使用" 与剪映文章相似度 0.47，属音视频工具的笼统相似）；
     #    仅正文深处顺带提及的词不算主题（如 hello-world 正文一句「后续对接 Django」）；
-    #    中文词存在同义表达（如「分块」≈「切分」），不做此检查，交给相似度阈值判断。
+    #    中文词存在同义表达（如「分块」≈「切分」），不做此检查，交给相似度 / BM25 融合判定。
     ascii_tokens = [t for t in tokens if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", t)]
     if ascii_tokens and corpus_docs:
         corpus_head = " ".join(
@@ -1028,7 +1092,9 @@ def hybrid_search(question: str, top_k: int | None = None) -> dict:
         ).lower()
         if not any(t.lower() in corpus_head for t in ascii_tokens):
             best_sim = max((float(d.get("vector_sim") or 0.0) for d in vec_docs), default=0.0)
-            return {"docs": [], "has_content": False, "best_sim": round(best_sim, 4)}
+            return _empty_search_result(
+                best_sim=best_sim, bm25_best=bm25_best, bm25_coverage=bm25_coverage
+            )
 
     # ④ RRF 融合（slug + chunk_index 相同视为同一条分块）
     def _key(doc: dict) -> tuple:
@@ -1044,6 +1110,7 @@ def hybrid_search(question: str, top_k: int | None = None) -> dict:
         item["score"] += 1.0 / (_RRF_K + rank + 1)
 
     ranked = sorted(fused.values(), key=lambda d: d["score"], reverse=True)
+    rrf_best = float(ranked[0]["score"]) if ranked else 0.0
 
     # 同一文章最多取 _MAX_PER_SLUG 条，避免单篇霸榜
     picked: list[dict] = []
@@ -1057,9 +1124,20 @@ def hybrid_search(question: str, top_k: int | None = None) -> dict:
         if len(picked) >= top_k:
             break
 
+    # ⑤ 命中判定：多信号融合（高置信向量 或 中低向量 + BM25 关键词强证据）
     best_sim = max((d.get("vector_sim") or 0.0 for d in vec_docs), default=0.0)
-    has_content = best_sim >= settings.AI_RAG_SCORE_THRESHOLD
-    return {"docs": picked, "has_content": has_content, "best_sim": round(best_sim, 4)}
+    strong_vector = best_sim >= settings.AI_RAG_SCORE_THRESHOLD
+    keyword_hit = bm25_best > 0 and bm25_coverage >= settings.AI_RAG_BM25_COVERAGE_MIN
+    weak_vector_ok = best_sim >= settings.AI_RAG_SCORE_THRESHOLD_LOW
+    has_content = bool(strong_vector or (weak_vector_ok and keyword_hit))
+    return {
+        "docs": picked,
+        "has_content": has_content,
+        "best_sim": round(best_sim, 4),
+        "bm25_best": round(bm25_best, 4),
+        "bm25_coverage": round(bm25_coverage, 4),
+        "rrf_best": round(rrf_best, 4),
+    }
 
 
 # ---------------- 状态 ----------------

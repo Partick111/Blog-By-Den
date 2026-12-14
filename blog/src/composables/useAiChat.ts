@@ -211,7 +211,7 @@ export function useAiChat() {
         ticket = (await getWsTicket()).ticket
       } catch (e) {
         // 取票失败（REST 401 已由 client 拦截器清登录态并派发过期事件）
-        throw new Error(apiErrorMessage(e, '无法连接到 AI 服务，请稍后重试'))
+        throw new Error(apiErrorMessage(e, '无法连接到 AI 服务，请稍后重试'), { cause: e })
       }
       await new Promise<void>((resolve, reject) => {
         const ws = new WebSocket(wsUrl(ticket))
