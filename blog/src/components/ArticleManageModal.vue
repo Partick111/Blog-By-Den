@@ -9,8 +9,6 @@ import {
   getPublishedList,
   publishArticle
 } from '@/api/blog'
-import { ragDeleteArticle, ragIndexArticle } from '@/api/ai'
-import { htmlToPlainText } from '@/utils/article-text'
 import { apiErrorMessage } from '@/api/client'
 import type { BlogIndexItem, BlogPost } from '@/types/blog'
 
@@ -102,28 +100,14 @@ async function continueEdit(item: BlogIndexItem) {
   }
 }
 
-/** 发布草稿：置为已发布 → 同步 AI 知识库（失败不阻断） → 刷新列表 */
+/** 发布草稿：置为已发布（后端同事务写入索引任务，由后台 worker 同步 AI 知识库） → 刷新列表 */
 async function doPublish(item: BlogIndexItem) {
   busySlug.value = item.slug
   error.value = ''
   tip.value = ''
   try {
-    // 先取正文纯文本（博主可读草稿详情），供 RAG 索引；失败不阻断发布
-    let plain = item.summary || ''
-    try {
-      const post = await getBlogDetail(item.slug)
-      plain = htmlToPlainText(post.raw ?? post.html) || plain
-    } catch {
-      /* 正文获取失败：RAG 用摘要兜底 */
-    }
     await publishArticle(item.slug)
-    let ragNote = '，已同步到 AI 知识库'
-    try {
-      await ragIndexArticle({ slug: item.slug, title: item.title || item.slug, content: plain })
-    } catch {
-      ragNote = '（AI 知识库同步失败，可稍后在 AI 设置中重建）'
-    }
-    tip.value = `《${item.title || item.slug}》发布成功${ragNote}`
+    tip.value = `《${item.title || item.slug}》发布成功，AI 知识库将在后台自动同步`
     await loadAll()
   } catch (e) {
     error.value = apiErrorMessage(e, '发布失败，请稍后重试')
@@ -139,10 +123,7 @@ async function doDelete(item: BlogIndexItem) {
   tip.value = ''
   try {
     await deleteArticle(item.slug)
-    // 知识库向量清理：不阻塞删除结果（草稿从未索引，removed=0 亦无害；失败可在 AI 设置中重建兜底）
-    ragDeleteArticle(item.slug).catch(() => {
-      /* 向量删除失败不影响文章删除结果 */
-    })
+    // 向量清理由后端在删除事务内写入索引任务，由后台 worker 异步执行
     tip.value = `《${item.title || item.slug}》已删除`
     await loadAll()
   } catch (e) {
@@ -211,7 +192,9 @@ function editPublished(item: BlogIndexItem) {
           <button
             type="button"
             class="rounded-xl border px-3 py-1.5 text-sm transition-colors"
-            :class="tab === 'published' ? 'brand-btn text-white' : 'text-secondary hover:text-brand'"
+            :class="
+              tab === 'published' ? 'brand-btn text-white' : 'text-secondary hover:text-brand'
+            "
             @click="tab = 'published'"
           >
             已发布（{{ published.length }}）
@@ -220,7 +203,10 @@ function editPublished(item: BlogIndexItem) {
 
         <!-- 列表 -->
         <div class="nice-scrollbar max-h-[46vh] space-y-2 overflow-y-auto pr-1">
-          <div v-if="loading" class="text-secondary flex items-center justify-center gap-2 py-10 text-sm">
+          <div
+            v-if="loading"
+            class="text-secondary flex items-center justify-center gap-2 py-10 text-sm"
+          >
             <Loader2 :size="14" class="animate-spin" />
             加载中…
           </div>

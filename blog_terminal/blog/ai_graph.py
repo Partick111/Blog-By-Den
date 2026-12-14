@@ -14,6 +14,7 @@
 - 会话元数据（标题 / 归属用户）在 ChatThread 表，消息本体由 checkpoint 双表存储。
 """
 
+import json
 import logging
 import re
 import uuid
@@ -38,7 +39,7 @@ from lxml import html as lxml_html
 from . import ai_rag
 from .checkpointer import get_checkpointer
 from .crypto import SecretCryptoError
-from .models import AIConfig, ChatThread
+from .models import AIConfig, Article, ChatThread
 from .url_safety import validate_llm_base_url
 
 logger = logging.getLogger(__name__)
@@ -229,11 +230,55 @@ def _pick_sources(answer: str, docs: list) -> list[dict]:
 
 def _retrieve_node(state: QAState) -> dict:
     res = ai_rag.hybrid_search(_current_question(state))
-    return {"docs": res.get("docs") or [], "has_context": bool(res.get("has_content"))}
+    docs = res.get("docs") or []
+    # 过滤孤儿向量：只保留数据库中仍然存在且处于发布态的文章（草稿 / 已删除不参与问答）
+    if docs:
+        slugs = {str(d.get("slug") or "") for d in docs}
+        alive = set(
+            Article.objects.filter(
+                slug__in=slugs, status=Article.STATUS_PUBLISHED
+            ).values_list("slug", flat=True)
+        )
+        docs = [d for d in docs if str(d.get("slug") or "") in alive]
+    if not docs:
+        return {"docs": [], "has_context": False}
+    return {"docs": docs, "has_context": bool(res.get("has_content"))}
 
 
 def _route(state: QAState) -> str:
     return "generate" if state.get("has_context") else "no_content"
+
+
+def _chunk_meta_line(doc: dict) -> str:
+    """拼装片段元信息行：《标题》/ 小节路径（日期 · 标签）
+
+    旧版集合（无 heading_path / tags / published_at）对应字段为空时自动省略。
+    """
+    title = str(doc.get("title") or doc.get("slug") or "").strip()
+    heading_path = str(doc.get("heading_path") or "").strip()
+    head = f"《{title}》"
+    if heading_path:
+        head = f"{head}/ {heading_path}"
+    extras: list[str] = []
+    published_at = str(doc.get("published_at") or "").strip()
+    if published_at:
+        extras.append(published_at)
+    raw_tags = doc.get("tags")
+    tags: list[str] = []
+    if isinstance(raw_tags, str) and raw_tags.strip():
+        try:
+            parsed = json.loads(raw_tags)
+            if isinstance(parsed, list):
+                tags = [str(t).strip() for t in parsed if str(t).strip()]
+        except (ValueError, TypeError):
+            tags = [t.strip() for t in raw_tags.split(",") if t.strip()]
+    elif isinstance(raw_tags, (list, tuple)):
+        tags = [str(t).strip() for t in raw_tags if str(t).strip()]
+    if tags:
+        extras.append("、".join(tags))
+    if extras:
+        head = f"{head}（{' · '.join(extras)}）"
+    return head
 
 
 def _generate_node(llm: ChatOpenAI):
@@ -243,7 +288,7 @@ def _generate_node(llm: ChatOpenAI):
         question = _current_question(state)
         docs = state.get("docs") or []
         context = "\n\n".join(
-            f"[片段{i}]《{d.get('title')}》（slug: {d.get('slug')}）\n{d.get('text')}"
+            f"[片段{i}]{_chunk_meta_line(d)}\n{d.get('text')}"
             for i, d in enumerate(docs, 1)
         )
         messages = [

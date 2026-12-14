@@ -75,8 +75,6 @@ urlpatterns = [
     path("ai/config/", views.AIConfigView.as_view(), name="ai-config"),
     path("ai/config/test/", views.AIConfigTestView.as_view(), name="ai-config-test"),
     path("ai/summarize/", views.AISummarizeView.as_view(), name="ai-summarize"),
-    path("ai/rag/index/", views.AIRagIndexView.as_view(), name="ai-rag-index"),
-    path("ai/rag/delete/", views.AIRagDeleteView.as_view(), name="ai-rag-delete"),
     path("ai/rag/rebuild/", views.AIRagRebuildView.as_view(), name="ai-rag-rebuild"),
     path("ai/rag/status/", views.AIRagStatusView.as_view(), name="ai-rag-status"),
 ]

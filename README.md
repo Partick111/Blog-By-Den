@@ -19,8 +19,9 @@
   ├── /api/** ──────代理──────▶ Django / daphne（127.0.0.1:8080）
   └── /ws/ai/chat/ ─代理(WS)──▶ Django Channels（WebSocket 流式问答）
                                     │
-                                    ├── MySQL：认证 / 统计 / AI 配置 / 对话记忆
-                                    ├── Milvus（127.0.0.1:19530）：向量知识库 blogRAG
+                                    ├── MySQL：认证 / 统计 / AI 配置 / 对话记忆 / IndexJob 索引队列
+                                    ├── 后台 worker（manage.py run_index_worker）：读库结构化提取并同步向量库
+                                    ├── Milvus（127.0.0.1:19530）：向量知识库 blogRAG（版本化集合 + 活跃集合指针）
                                     ├── acedata：全站固定嵌入模型 text-embedding-3-small
                                     ├── 用户自配大模型：OpenAI 兼容接口（对话生成）
                                     └── Bing 网页搜索：知识库未命中时联网补充
@@ -33,7 +34,7 @@
 | 前端开发服务器 | `http://localhost:2026` | Vite；`/api`、`/media`、`/ws` 代理到后端 8080 |
 | 后端 | `http://127.0.0.1:8080` | daphne 接管 runserver，同一端口提供 REST 与 WebSocket |
 | MySQL | `127.0.0.1:3306` | 默认库 `blog_vue_django`（utf8mb4） |
-| Milvus | `http://127.0.0.1:19530` | Docker standalone；库 `blogRAG` / 集合 `blog_chunks` |
+| Milvus | `http://127.0.0.1:19530` | Docker standalone；库 `blogRAG` / 版本化集合 `blog_chunks_v<unix_ts>`（活跃集合由 `.rag_active_collection.json` 指针确定） |
 
 ---
 
@@ -60,6 +61,7 @@
 | 向量库 | Milvus standalone（pymilvus 3.x；AUTOINDEX + COSINE） |
 | AI 编排 | LangChain + LangGraph（固定问答状态图 + 自研 Django ORM Checkpointer） |
 | 检索 | rank_bm25 + jieba（BM25 关键词通道）、向量通道、RRF 融合 |
+| 文本提取 | lxml（HTML）+ markdown-it-py（Markdown）：保留标题层级 / 围栏代码 / 表格 / 公式 / 图片 alt |
 | 联网搜索 | requests + lxml 解析 Bing 结果页（免 Key 直爬） |
 | 嵌入模型 | 全站固定 `openai:text-embedding-3-small`（1536 维，经 acedata 代理），用户不可配置 |
 
@@ -80,7 +82,7 @@ blog/                          # 工作区根目录
 │   │   ├── stores/            # Pinia 10 个：auth / music / theme / size / life-records / projects / share-links 等
 │   │   ├── styles/            # globals.css、article.css、theme.css
 │   │   ├── types/             # 全站 TS 类型
-│   │   ├── utils/             # markdown 渲染、认证存储 / 事件、TinyMCE 配置、cn、噪声背景
+│   │   ├── utils/             # markdown 渲染、auth 存储 / 事件、TinyMCE 配置、article-text（纯文本校验/摘要）、cn、噪声背景
 │   │   └── views/             # Home / BlogList / BlogDetail / BlogEdit / About / ProjectList / Life / Share
 │   ├── public/                # images/、tinymce/（自托管编辑器）
 │   ├── vite.config.ts         # 端口 2026、/api、/media、/ws 代理
@@ -91,9 +93,11 @@ blog/                          # 工作区根目录
     │   ├── urls.py            # 根路由：/admin/ 与 /api/
     │   └── asgi.py            # ASGI 入口：HTTP + WebSocket（AllowedHostsOriginValidator）
     ├── blog/
-    │   ├── models.py          # 11 张表（文章 / 统计 / 点赞 / AI 配置 / 会话 / 检查点 / 项目 / 生活 / 分享 / 关于，第 5.2 节）
+    │   ├── models.py          # 12 张表（文章 / 索引任务 / 统计 / 点赞 / AI 配置 / 会话 / 检查点 / 项目 / 生活 / 分享 / 关于，第 5.2 节）
     │   ├── views.py           # 全部 REST 接口视图
     │   ├── urls.py            # 应用路由（挂载于 /api/）
+    │   ├── article_text.py    # 后端结构化提取（HTML lxml / Markdown markdown-it-py → ChunkDraft）
+    │   ├── indexing.py        # IndexJob 编排（入队去重 / 载荷构建 / skip_locked 认领 / 重试）
     │   ├── serializers.py     # 注册校验（3-20 用户名 / ≥6 密码）与用户序列化
     │   ├── exceptions.py      # 统一错误格式 { "detail": "..." }
     │   ├── ws_ticket.py       # WebSocket 一次性连接票据（签发 / 消费，60 秒有效）
@@ -101,11 +105,14 @@ blog/                          # 工作区根目录
     │   ├── middleware.py      # WebSocket 一次性 ticket 认证（?ticket=）
     │   ├── routing.py         # WebSocket 路由（ws/ai/chat/）
     │   ├── consumers.py       # AI 对话消费器（start/token/done/error 帧协议）
-    │   ├── ai_rag.py          # RAG 知识库：分块 / 嵌入 / Milvus / 混合检索
+    │   ├── management/commands/run_index_worker.py  # 后台 worker：消费 IndexJob（--once / --sleep）
+    │   ├── ai_rag.py          # RAG 知识库：结构化分块 / 嵌入 / 影子集合 / 混合检索
     │   ├── ai_graph.py        # LangGraph 问答编排 + Bing 联网搜索
     │   ├── checkpointer.py    # Django ORM 版 LangGraph Checkpointer（对话记忆）
     │   └── admin.py           # Admin：文章统计 / 点赞记录
-    └── requirements.txt       # 后端依赖
+    ├── deploy/
+    │   └── blog-index-worker.service.example  # 索引 worker systemd 服务示例
+    └── requirements.txt       # 后端依赖（含 markdown-it-py）
 ```
 
 ---
@@ -127,7 +134,8 @@ blog/                          # 工作区根目录
 ```bash
 cd blog_terminal
 pip install -r requirements.txt
-python manage.py migrate            # 首次运行建表
+python manage.py migrate            # 首次运行 / 升级建表（含 0013_indexjob）
+python manage.py run_index_worker   # 另开终端：消费 IndexJob 队列（常驻；或定时 --once）
 python manage.py runserver 127.0.0.1:8080
 ```
 
@@ -136,6 +144,8 @@ python manage.py runserver 127.0.0.1:8080
 > 本地开发需在 `blog_terminal/.env` 中显式设置 `DJANGO_DEBUG=true`：`DEBUG` 默认已反转为 `False`（安全默认值），未设置时会按生产模式执行启动校验并因缺少必备配置直接报错（模板见 `blog_terminal/.env.example`）。本地也需配置 `AI_CONFIG_ENCRYPTION_KEY`（用 `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` 生成），否则无法保存 / 读取用户 API Key；从旧版本升级时需先配好该密钥再执行 `python manage.py migrate`（0012 会把存量明文 Key 加密为密文）。
 
 博主账号由后台开通：`python manage.py createsuperuser`（前端以 `is_superuser` 判定博主身份，控制写文章 / 编辑 / 删除入口）。
+
+文章发布 / 编辑 / 下架 / 删除与 `IndexJob` 入队在数据库同一事务完成，向量同步由后台 worker 异步消费：开发时另开终端运行 `python manage.py run_index_worker`（空队列每 5 秒轮询，`--sleep` 可调），或定时执行 `python manage.py run_index_worker --once`；生产部署参考 `blog_terminal/deploy/blog-index-worker.service.example` 配置 systemd 常驻（或 `--once` + systemd timer）。worker 不运行时接口与页面不受影响，仅 AI 知识库索引会滞后（检索端会按数据库 published 过滤孤儿向量）。
 
 ### 4.3 启动 Milvus（AI 助手所需，可选）
 
@@ -161,7 +171,7 @@ npm run preview    # 本地预览构建产物
 
 1. 注册账号（普通读者）或使用博主账号登录；
 2. 打开 AI 助手面板 → 标题栏「设置」→ 填写**自己的大模型**（选择厂商自动填接口地址，OpenAI 兼容协议）+ API Key → 点「测试连通性」；
-3. 博主账号在设置弹窗「知识库」区块点「重建知识库」做一次全量收录；此后发布 / 编辑 / 删除文章自动同步向量库；
+3. 确认后台 worker 已运行（`python manage.py run_index_worker`）；博主账号在设置弹窗「知识库」区块点「重建知识库」做一次全量收录（后端读取数据库已发布文章原文结构化提取，写入版本化影子集合校验后原子切换；旧版集合结构也由此升级）；此后发布 / 编辑 / 下架 / 删除文章由 `IndexJob` 队列自动同步向量库；
 4. 面板提问即走「知识库检索 → 未命中联网搜索」，回答逐字流式渲染、下方展示来源。
 
 ---
@@ -190,11 +200,12 @@ npm run preview    # 本地预览构建产物
 | `AI_LLM_ALLOW_PRIVATE_HOSTS` | 跟随 `DEBUG` | 是否允许接口地址指向内网 / 本机（本地 Ollama）；生产默认禁止并强制 HTTPS |
 | `AI_CONFIG_ENCRYPTION_KEY` | 空（生产必填） | 用户 API Key 加密密钥（Fernet，密文以 `enc:v1:` 前缀落库；`DEBUG=False` 启动校验要求非空；本地开发也需配置后才能保存 / 读取 Key） |
 
-### 5.2 数据模型（11 张表）
+### 5.2 数据模型（12 张表）
 
 | 表 | 职责 | 关键字段与约束 |
 | --- | --- | --- |
 | `Article` | 文章正文（唯一数据源） | `slug`（唯一）、`title / summary / content / format / categories / tags / cover / date`；发布 / 编辑 / 删除仅博主；删除为物理删除并级联清理同 slug 的统计与点赞 |
+| `IndexJob` | 知识库索引任务队列 | `slug / action(index \| delete) / status(pending \| running \| done \| failed) / attempts / last_error / created_at / finished_at`；与文章写库同事务入队，同 slug 旧 pending 合并去重；`status + created_at` 联合索引；worker 失败 3 次（`MAX_ATTEMPTS`）置 failed |
 | `ArticleStats` | 文章浏览量统计 | `slug`（唯一）、`views`；浏览量自增用 `F()` 原子更新防并发丢失 |
 | `ArticleLike` | 点赞记录 | `(user, slug)` 数据库唯一约束保证一人一赞；并发重复请求幂等 |
 | `AIConfig` | 用户大模型配置（一人一条） | `llm_provider / llm_model / llm_base_url / llm_api_key`；Key 加密存储（`enc:v1:` Fernet 密文，字段上限 1000），读接口基于明文打码返回 |
@@ -251,10 +262,8 @@ npm run preview    # 本地预览构建产物
 | `POST /api/ai/chat/` | 登录 | 同步单轮兜底问答（无记忆）；`{ message }` → `{ reply, sources, used_web }` |
 | `GET / PUT /api/ai/config/` | 登录 | 读 / 存**自己的**大模型配置（按用户隔离；Key 加密存储、打码返回，提交空值或原打码值视为不修改；接口地址做 SSRF 校验：仅厂商预设域名或公网 HTTPS，见 `blog/url_safety.py`） |
 | `POST /api/ai/config/test/` | 登录 | 连通性测试：`{ kind: 'llm' \| 'embed', ... }` → `{ ok, detail }`（embed 测试全站固定嵌入模型；llm 先做 SSRF 校验再外呼，禁止跟随重定向） |
-| `POST /api/ai/rag/index/` | 博主 | `{ slug, title, content }` 索引 / 覆盖单篇（保存 / 编辑文章后自动调用） |
-| `POST /api/ai/rag/delete/` | 博主 | `{ slug }` 删除该文章向量（删除文章后自动调用） |
-| `POST /api/ai/rag/rebuild/` | 博主 | `{ articles: [...] }`（≤500 篇）全量重建（原子操作，失败不清空） |
-| `GET /api/ai/rag/status/` | 博主 | 知识库状态（`milvus_ok / chunks / articles / slugs`） |
+| `POST /api/ai/rag/rebuild/` | 博主 | 无参；后端读取数据库全部已发布文章原文 → 结构化提取 → 向量化 → 写入版本化影子集合（数量 + 抽样检索校验）→ 原子切换活跃指针；失败清理新集合，旧知识库不变；无已发布文章返回 400 |
+| `GET /api/ai/rag/status/` | 博主 | 知识库状态（`milvus_ok / collection_exists / collection / chunks / articles / slugs`） |
 | `GET /api/ai/threads/` | 登录 | 会话列表（≤50 条，按最近活跃排序） |
 | `GET /api/ai/threads/{id}/` | 登录（归属校验） | 会话信息 + 全量消息（从 checkpointer 最新状态回读，含来源） |
 | `DELETE /api/ai/threads/{id}/` | 登录（归属校验） | 删除会话（连同对话记忆数据一并清除） |
@@ -278,16 +287,19 @@ npm run preview    # 本地预览构建产物
 
 整体链路：`提问 → 混合检索（向量 + BM25）→ 命中判定 → 命中：基于文章片段生成回答；未命中：先声明「博客中没有找到相应内容」→ Bing 联网搜索 → 基于搜索结果生成回答`。全程流式输出，回答附来源。
 
-#### ① 知识库索引管线（ai_rag.py）
+#### ① 知识库索引管线（article_text.py / indexing.py / ai_rag.py）
 
 | 环节 | 实现 |
 | --- | --- |
-| 分块 | `RecursiveCharacterTextSplitter`：chunk 500 / overlap 80，中文分隔符降级链（段落 → 换行 → 。！？；，→ 空格） |
-| 嵌入 | 固定模型 text-embedding-3-small；标题拼入块首，增强主题相关性召回 |
-| 写入 | Milvus 集合 `blog_chunks`（AUTOINDEX + COSINE）；**先嵌入成功 → 再删旧分块 → 写新分块 → flush**（嵌入失败保留旧数据） |
-| 覆盖语义 | 同 slug 重索引即覆盖；内容为空时仅执行清理 |
-| 全量重建 | 原子操作：探活嵌入 → 内存中完成全部分块 + 嵌入 → 任一篇失败即中止（旧集合原样保留）→ 全部就绪才 drop 重建并写入 |
-| 安全 | slug 白名单校验（`^[A-Za-z0-9_-]+$`），防 Milvus 表达式注入 |
+| 触发与队列 | 文章发布 / 编辑 / 下架 / 删除在写库同一 `transaction.atomic()` 内写入 `IndexJob`（草稿不索引；结果 published → `index`；published→draft → `delete`；删除 → `delete`；同 slug 旧 pending 合并去重）；后台 `run_index_worker` 用 `select_for_update(skip_locked=True)` 认领任务，失败累计 `attempts`（3 次置 `failed`），旧 schema 集合抛 `RAGSchemaOutdatedError` 时保持 pending 不计次数 |
+| 文本提取 | `blog/article_text.py`：HTML 用 lxml（标题栈 / 围栏代码保留缩进 / 表格 `cell \| cell` / 图片 alt / 列表与引用前缀，丢弃 script/style）；Markdown 用 markdown-it-py（保留标题层级、围栏代码、表格、`$...$` / `$$...$$` 公式原文、图片 alt） |
+| 分块 | 每个 section（继承 `heading_path`）内用 `RecursiveCharacterTextSplitter`：chunk 500 / overlap 80，中文分隔符降级链（段落 → 换行 → 。！？；，→ 空格） |
+| 嵌入 | 固定模型 text-embedding-3-small；嵌入输入拼 `《标题》/小节路径\n原块` 增强主题与路径召回，落库 `text` 为原块原文 |
+| 写入 | Milvus 版本化集合 `blog_chunks_v<unix_ts>`（`id VARCHAR(255)` 稳定主键 `{slug}:{chunk_index}`、`slug / title / chunk_index / text / heading_path / tags / published_at / vector`，COSINE + AUTOINDEX，Milvus Lite 用 FLAT）；单篇以稳定主键 `upsert` + flush，并补删文章变短后的尾部残留块（嵌入失败保留旧数据）；首次索引自动建集合并原子切换指针 |
+| 覆盖语义 | 同 slug 同 id 覆盖；内容为空时清理该 slug 全部分块；删除按 `slug` 过滤删除 |
+| 全量重建 | 影子集合 + 原子切换：嵌入探活与全部文章向量化（任一失败中止、不触碰 Milvus）→ 新集合 `insert` + flush → `query count(*)` 数量校验 + 抽样 `search` 命中自身 → 原子替换 `.rag_active_collection.json` 指针并同步 `.rag_embed_meta.json`（`model` + `collection`）→ 失效 BM25 缓存 → best-effort drop 旧集合；任一步失败清理新集合，旧集合 / 旧指针不变 |
+| 旧集合兼容 | 旧 schema 集合（INT64 自增主键、无元数据字段）仍可状态查询 / 检索 / 删除；单篇写入抛 `RAGSchemaOutdatedError` 保持 pending，需在 AI 设置点击一次「重建知识库」升级 |
+| 安全 | slug 白名单校验（`^[A-Za-z0-9_-]+$`），防 Milvus 表达式注入；VARCHAR 字段按 UTF-8 字节截断，`tags` 保证合法 JSON ≤500 字节 |
 
 **嵌入服务（acedata）注意事项**（踩坑记录）：
 
@@ -300,6 +312,7 @@ npm run preview    # 本地预览构建产物
 - 向量通道：问题向量化 → COSINE Top 8；
 - BM25 通道：jieba 中文分词（**过滤「都 / 有 / 哪些」等疑问词、虚词**，避免噪声命中无关文章）→ Top 8；语料 = 标题 + 分块文本，内存缓存（索引变更即失效，线程锁保护）；
 - RRF 融合（k=60）：同一 slug + 块号合并计分；每篇最多 2 条（避免单篇霸榜）；取 Top 4 作为生成上下文；
+- 返回元数据：检索结果携带 `heading_path / tags`（JSON 字符串）`/ published_at`（旧 schema 集合自动省略）；`ai_graph._retrieve_node` 在检索后按数据库 `status=published` 过滤孤儿 / 草稿向量，过滤后为空走未命中（`has_content=False`）；
 - 命中判定（两道关）：
   1. 向量最高相似度 ≥ `AI_RAG_SCORE_THRESHOLD`（0.35）；
   2. **英文 / 数字专名主题区检查**：查询中的英文 / 数字词（如软件名 cubase）必须出现在某篇文章的「标题 + 块首 80 字」内，否则直接判定「博客没有相应内容」——防止笼统语义相似误召回（实测 "cubase的基本使用" 与剪映文章相似度 0.47；中文同义词如「分块」≈「切分」不做此检查，交给阈值判断）。
@@ -311,7 +324,7 @@ START → retrieve ──(命中)──▶ generate ──▶ END
              └──(未命中)──▶ no_content ──▶ web_search ──▶ web_answer ──▶ END
 ```
 
-- `generate`：RAG_SYSTEM 提示词——只依据片段作答、用《标题》形式提及真正参考的文章、忽略无关片段；
+- `generate`：上下文按 `[片段i]《标题》/ 小节路径（日期 · 标签）\n正文…` 拼装（多标签用顿号、旧字段缺省自动省略）；RAG_SYSTEM 提示词——只依据片段作答、用《标题》形式提及真正参考的文章、忽略无关片段；
 - `no_content`：生成「关于「×」，博客中没有找到相应内容。」前缀；`web_answer` 以该前缀开篇（搜索无结果时返回「联网搜索也暂时没有找到有效信息，你可以换个说法再问我一次。」）；
 - 设计取舍：保留固定状态图（而非 create_agent + tools 的自主 Agent），流程可控、行为可测，便于针对检索 / 生成环节分别调优。
 
@@ -341,7 +354,7 @@ LangGraph `astream`（`stream_mode=["messages","updates"]`）：仅转发 genera
 | --- | --- | --- |
 | 游客 | 未登录 | 浏览全部站点内容、统计读取、浏览量计数 |
 | 登录用户 | 任意账号 | 点赞（一人一赞）、AI 对话（消耗**自己**配置的大模型额度）、配置自己的模型、会话管理、知识库状态查看 |
-| 博主 | `is_superuser` | 上方全部 + 文章发布 / 编辑 / 删除、音乐上传、知识库索引 / 删除 / 重建（前端据此控制入口显隐，权限最终由后端校验） |
+| 博主 | `is_superuser` | 上方全部 + 文章发布 / 编辑 / 删除、音乐上传、知识库全量重建（索引同步由后端 IndexJob 队列 + worker 自动完成；前端据此控制入口显隐，权限最终由后端校验） |
 
 注册仅创建普通读者；博主由后台 `createsuperuser` 开通。AI 配置按用户隔离（互不影响）；嵌入模型全站固定，其调用额度由站点统一承担。
 
@@ -356,7 +369,7 @@ LangGraph `astream`（`stream_mode=["messages","updates"]`）：仅转发 genera
 
 ## 6. 前端设计要点
 
-- **文章数据**：`src/api/blog.ts` 全部走服务端接口——列表 `GET /api/blogs/`（`q` 关键词由数据库检索）、详情 `GET /api/blogs/<slug>/`、发布 / 编辑 / 删除仅博主（权限由后端校验，保存 / 删除后自动同步向量库）；接口失败如实展示错误态，不做本地降级。
+- **文章数据**：`src/api/blog.ts` 全部走服务端接口——列表 `GET /api/blogs/`（`q` 关键词由数据库检索）、详情 `GET /api/blogs/<slug>/`、发布 / 编辑 / 删除仅博主（权限由后端校验，保存 / 删除由后端 IndexJob 队列异步同步向量库，前端不再调用 rag 接口）；接口失败如实展示错误态，不做本地降级。
 - **站点内容**：我的项目 / 生活记录 / 分享链接 / 关于页全部走服务端接口（`src/api/content.ts`）——读接口游客可用，写接口仅博主（权限由后端校验）；加载失败展示错误与重试，不做本地降级。
 - **认证**：登录态存 localStorage（键 `blog-auth-user`）；启动时 token 预检 + `/auth/me` 校验（同步 `is_superuser`）；401 / WS 4401 自动登出并弹登录窗（WS 4402 仅自动重取票据重连，不清登录态）；未登录点赞 / 打开 AI 会先弹登录窗，登录成功后自动续做原操作。
 - **AI 面板**（`AIChatEntry.vue` + `useAiChat.ts`）：WebSocket 地址按当前页面协议自适应（HTTPS 用 `wss://`，否则 `ws://`，路径固定 `/ws/ai/chat/`，连接前先 `POST /api/ai/ws-ticket/` 取一次性 ticket）；打字机式流式渲染（done 帧覆盖）；左上角菜单「新建对话 / 历史记录」（历史会话可继续聊、删除）；标题栏「设置」（AISettingsModal：大模型配置 + 测试 + 知识库状态 / 重建，仅登录可见）与「退出登录」。
@@ -394,7 +407,7 @@ OpenAI 兼容 SDK 的 `base_url` 只填根地址（如 `https://api.deepseek.com
 
 **Q5：Milvus 没启动会怎样？**
 
-浏览文章、登录、点赞全部正常；AI 助手对话与知识库管理会报「Milvus 向量库连接失败（请确认 Milvus 已启动）」。
+浏览文章、登录、点赞全部正常；AI 助手对话与知识库管理会报「Milvus 向量库连接失败（请确认 Milvus 已启动）」。索引任务仍会保留在 `IndexJob` 队列中，worker 按重试策略处理（连续失败 3 次置 `failed`），Milvus 恢复后可重新发布 / 编辑触发或点击「重建知识库」。
 
 **Q6：为什么项目里没有 `.env`？**
 
@@ -402,19 +415,21 @@ OpenAI 兼容 SDK 的 `base_url` 只填根地址（如 `https://api.deepseek.com
 
 **Q7：文章内容在哪里改？写文章发布的内容会丢失吗？**
 
-文章内容存于后端 MySQL 的 Article 表：博主在页面「写文章」发布 / 编辑 / 删除，经接口入库并跨设备同步；删除为物理删除，同 slug 的统计、点赞与知识库向量一并清理。
+文章内容存于后端 MySQL 的 Article 表：博主在页面「写文章」发布 / 编辑 / 删除，经接口入库并跨设备同步；删除为物理删除，同 slug 的统计、点赞与知识库向量一并清理（向量由 `IndexJob` delete 任务异步清理）。
 
 **Q8：生产部署要点？**
 
 1. 前端 `npm run build` 后用 Nginx 托管 `dist/`，history 路由需 `try_files $uri $uri/ /index.html;`；
 2. 反向代理 `/api` 与 `/ws` 到 ASGI 服务（WS 需保留 `Upgrade` / `Connection` 头）；
 3. 后端 `.env` 保持 `DJANGO_DEBUG=false`（默认值），配置随机长字符串 `DJANGO_SECRET_KEY`（≥32 位且不能以 `django-insecure` 开头）、`AI_CONFIG_ENCRYPTION_KEY` 与 `AI_EMBED_API_KEY`——`DEBUG=False` 启动时会做生产配置校验，缺项直接拒绝启动并给出中文原因；从旧版本升级时先配好 `AI_CONFIG_ENCRYPTION_KEY` 再执行 `python manage.py migrate`（迁移 0012 会把 `ai_config` 存量明文 Key 加密，执行前建议备份该表；更换该密钥后旧密文无法解开，用户需在 AI 设置中重新保存 Key）；域名相关项 `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` / `DJANGO_SECURE_COOKIES` 仍须按实际域名手工收紧；多进程 ASGI 部署时设 `CHANNEL_LAYER_BACKEND=redis` 并配置 `CHANNEL_REDIS_URL`（需安装 channels-redis）。
+4. AI 知识库索引依赖后台 worker：部署后端后先执行 `python manage.py migrate`（含 `0013_indexjob`），再按 `blog_terminal/deploy/blog-index-worker.service.example` 配置并启动 `python manage.py run_index_worker`（或 systemd timer / cron 定时 `--once`）；需安装新依赖 `markdown-it-py>=3.0`（`pip install -r requirements.txt`）；从旧版本升级时，首次启动后由博主在 AI 设置点击一次「重建知识库」把旧版集合升级为新 schema（版本化影子集合 + 稳定主键 + 元数据字段）。
 
 ---
 
 ## 8. 已知限制与后续方向
 
 - 项目未配置自动化测试与 CI（后端 `tests.py` 为空、前端无单测），回归依赖手工验证；
+- AI 知识库同步依赖后台 worker 常驻（或定时 `--once` 任务），worker 未运行时新发布 / 修改的文章要等 worker 启动后才进入向量库；
 - 安全默认值已收紧（`DEBUG` 默认 `False`，`DEBUG=False` 时对 `DJANGO_SECRET_KEY` / `AI_CONFIG_ENCRYPTION_KEY` / `AI_EMBED_API_KEY` 做启动校验），但域名相关的 `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` / `DJANGO_SECURE_COOKIES` 暂缓纳入启动校验，生产部署仍须按 FAQ Q8 手工收紧；
 - 通道层默认单进程内存实现（memory），多 worker 部署需切换 redis 通道层；
 - 文章列表搜索为数据库 LIKE 匹配（标题 / 摘要 / slug），文章量级增大后可考虑全文索引或搜索引擎。

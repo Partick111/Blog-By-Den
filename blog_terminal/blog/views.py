@@ -4,7 +4,7 @@
 - 认证：注册 / 登录 / 当前用户（受保护）/ 登出
 - 文章：列表（含关键词检索）/ 详情 / 发布 / 编辑 / 删除（写操作仅博主）
 - 文章统计：浏览量（游客可计数）+ 点赞（登录后一人一赞）
-- AI 助手（RAG 问答）：对话（LangGraph 编排）、模型配置、知识库索引 / 删除 / 重建 / 状态
+- AI 助手（RAG 问答）：对话（LangGraph 编排）、模型配置、知识库重建 / 状态（文章索引同步由 IndexJob 队列后台处理）
 
 统一约定：
 - 成功响应：注册/登录返回 { token, refresh, user: { id, username, is_superuser } }
@@ -16,7 +16,7 @@ import uuid
 
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
 from django.utils import timezone
 from rest_framework import status
@@ -25,7 +25,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from . import ai_graph, ai_rag
+from . import ai_graph, ai_rag, indexing
 from .ai_graph import make_llm, run_qa
 from .assets import remove_blog_folder, settle_blog_html, settle_blog_url
 from .captcha import issue_captcha, verify_captcha
@@ -36,6 +36,7 @@ from .models import (
     ArticleLike,
     ArticleStats,
     ChatThread,
+    IndexJob,
     SecurityProfile,
     ThreadCheckpoint,
     ThreadWrite,
@@ -419,19 +420,23 @@ class ArticleListCreateView(APIView):
         if not summary and article_status != Article.STATUS_DRAFT:
             summary = make_summary(content, fmt)
 
-        article = Article.objects.create(
-            slug=slug,
-            title=data["title"],
-            summary=summary,
-            content=content,
-            format=fmt,
-            status=article_status,
-            categories=[data["category"]] if data.get("category") else [],
-            tags=data.get("tags") or [],
-            cover=cover,
-            date=data.get("date") or timezone.localdate(),
-            author=request.user,
-        )
+        with transaction.atomic():
+            article = Article.objects.create(
+                slug=slug,
+                title=data["title"],
+                summary=summary,
+                content=content,
+                format=fmt,
+                status=article_status,
+                categories=[data["category"]] if data.get("category") else [],
+                tags=data.get("tags") or [],
+                cover=cover,
+                date=data.get("date") or timezone.localdate(),
+                author=request.user,
+            )
+            # 草稿不入知识库；发布态文章在同一事务内入队索引（由 run_index_worker 异步消费）
+            if article_status == Article.STATUS_PUBLISHED:
+                indexing.enqueue_index_job(article.slug, IndexJob.ACTION_INDEX)
         return Response(
             ArticleDetailSerializer(article).data, status=status.HTTP_201_CREATED
         )
@@ -485,6 +490,7 @@ class ArticleDetailView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         fmt = data.get("format", article.format)
+        prev_status = article.status
         next_status = data.get("status", article.status)
 
         article.title = data["title"]
@@ -507,7 +513,13 @@ class ArticleDetailView(APIView):
             article.tags = data.get("tags") or []
         if data.get("date"):
             article.date = data["date"]
-        article.save()
+        with transaction.atomic():
+            article.save()
+            # 索引同步规则：结果状态 published → index；published → draft（下架）→ delete；草稿不索引
+            if next_status == Article.STATUS_PUBLISHED:
+                indexing.enqueue_index_job(article.slug, IndexJob.ACTION_INDEX)
+            elif prev_status == Article.STATUS_PUBLISHED and next_status == Article.STATUS_DRAFT:
+                indexing.enqueue_index_job(article.slug, IndexJob.ACTION_DELETE)
         return Response(ArticleDetailSerializer(article).data)
 
     def delete(self, request, slug):
@@ -519,11 +531,14 @@ class ArticleDetailView(APIView):
             return Response(
                 {"detail": "文章不存在或已被删除"}, status=status.HTTP_404_NOT_FOUND
             )
-        article.delete()
-        # 统计与点赞按 slug 字符串关联（无外键），文章删除后一并清掉，
-        # 避免孤儿数据被将来 slug 相同的文章继承
-        ArticleStats.objects.filter(slug=slug).delete()
-        ArticleLike.objects.filter(slug=slug).delete()
+        with transaction.atomic():
+            article.delete()
+            # 统计与点赞按 slug 字符串关联（无外键），文章删除后一并清掉，
+            # 避免孤儿数据被将来 slug 相同的文章继承
+            ArticleStats.objects.filter(slug=slug).delete()
+            ArticleLike.objects.filter(slug=slug).delete()
+            # 向量清理交由后台队列执行（失败可重试，不阻塞删除请求）
+            indexing.enqueue_index_job(slug, IndexJob.ACTION_DELETE)
         # 图片目录 media/blogs/<slug>/ 随文章一并删除（_drafts / _about 不受影响）
         remove_blog_folder(slug)
         return Response({"ok": True, "slug": slug})
@@ -534,7 +549,7 @@ class ArticlePublishView(APIView):
 
     - 草稿 status → published；已发布的文章重复调用幂等（直接返回当前详情）；
     - 摘要为空时补生成（取正文开头）；日期保留草稿创建时填写值，需改期请走编辑接口；
-    - AI 知识库同步由前端在发布成功后调用 /api/ai/rag/index/，后端不感知。
+    - 发布成功时在同一事务内写入 IndexJob，由 run_index_worker 后台同步 AI 知识库。
     """
 
     permission_classes = [IsAuthenticated]
@@ -549,10 +564,12 @@ class ArticlePublishView(APIView):
                 {"detail": "文章不存在或已被删除"}, status=status.HTTP_404_NOT_FOUND
             )
         if article.status != Article.STATUS_PUBLISHED:
-            article.status = Article.STATUS_PUBLISHED
-            if not article.summary:
-                article.summary = make_summary(article.content, article.format)
-            article.save()
+            with transaction.atomic():
+                article.status = Article.STATUS_PUBLISHED
+                if not article.summary:
+                    article.summary = make_summary(article.content, article.format)
+                article.save()
+                indexing.enqueue_index_job(article.slug, IndexJob.ACTION_INDEX)
         return Response(ArticleDetailSerializer(article).data)
 
 
@@ -731,74 +748,25 @@ class AISummarizeView(APIView):
         return Response({"summary": summary[: self.MAX_SUMMARY]})
 
 
-class AIRagIndexView(APIView):
-    """POST /api/ai/rag/index/ 索引单篇文章（仅博主；文章保存 / 编辑后由前端调用）
-
-    请求：{ slug, title, content }（content 为纯文本）
-    响应：{ ok, chunks }
-    """
-
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request):
-        denied = require_superuser(request)
-        if denied:
-            return denied
-        slug = str(request.data.get("slug") or "").strip()
-        title = str(request.data.get("title") or "").strip()
-        content = str(request.data.get("content") or "")
-        try:
-            chunks = ai_rag.index_article(slug, title, content)
-        except ai_rag.RAGConfigError as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except ai_rag.RAGError as e:
-            return Response({"detail": str(e)}, status=status.HTTP_502_BAD_GATEWAY)
-        return Response({"ok": True, "chunks": chunks})
-
-
-class AIRagDeleteView(APIView):
-    """POST /api/ai/rag/delete/ 删除文章向量（仅博主；文章删除后由前端调用）
-
-    请求：{ slug }；响应：{ ok, removed }
-    """
-
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request):
-        denied = require_superuser(request)
-        if denied:
-            return denied
-        slug = str(request.data.get("slug") or "").strip()
-        try:
-            removed = ai_rag.delete_article(slug)
-        except ai_rag.RAGError as e:
-            return Response({"detail": str(e)}, status=status.HTTP_502_BAD_GATEWAY)
-        return Response({"ok": True, "removed": removed})
-
-
 class AIRagRebuildView(APIView):
-    """POST /api/ai/rag/rebuild/ 全量重建知识库（仅博主）
+    """POST /api/ai/rag/rebuild/ 全量重建知识库（仅博主；无参，后端读取全部已发布文章）
 
-    请求：{ articles: [{ slug, title, content }] }（content 为纯文本）
+    流程：读取数据库已发布文章原文 → 后端结构化提取 → 新建影子集合写入 → 校验后原子切换指针；
+    任一步失败清理新集合，旧集合与指针保持不变。
     响应：{ ok, indexed, chunks, failed: [{ slug, error }] }
     """
 
     permission_classes = [IsAuthenticated]
-    MAX_ARTICLES = 500
 
     def post(self, request):
         denied = require_superuser(request)
         if denied:
             return denied
-        articles = request.data.get("articles")
-        if not isinstance(articles, list) or not articles:
-            return Response({"detail": "articles 不能为空"}, status=status.HTTP_400_BAD_REQUEST)
-        if len(articles) > self.MAX_ARTICLES:
-            return Response(
-                {"detail": f"单次最多 {self.MAX_ARTICLES} 篇"}, status=status.HTTP_400_BAD_REQUEST
-            )
+        payloads = indexing.published_article_payloads()
+        if not payloads:
+            return Response({"detail": "没有可索引的已发布文章"}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            stats = ai_rag.rebuild(articles)
+            stats = ai_rag.rebuild(payloads)
         except ai_rag.RAGConfigError as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         except ai_rag.RAGError as e:

@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Editor from '@tinymce/tinymce-vue'
 import { ArrowLeft, ImagePlus, Loader2, Save, Sparkles, X } from 'lucide-vue-next'
-import { ragIndexArticle, summarizeArticle } from '@/api/ai'
+import { summarizeArticle } from '@/api/ai'
 import { getBlogDetail, getCategories, updateArticle, uploadArticleImage } from '@/api/blog'
 import { apiErrorMessage } from '@/api/client'
 import { htmlToPlainText } from '@/utils/article-text'
@@ -97,7 +97,7 @@ async function loadCategories() {
   }
 }
 
-/** 正文纯文本（用于非空校验） */
+/** 正文纯文本（用于非空校验与 AI 摘要；RAG 索引由后端从数据库原文结构化提取） */
 const plainText = computed(() => htmlToPlainText(content.value))
 
 /** AI 生成摘要：取当前正文纯文本交给用户配置的大模型概括（生成后仍可手改） */
@@ -144,7 +144,7 @@ function save() {
   void saveFlow()
 }
 
-/** 保存流程：服务端更新（仅博主）→ 同步 AI 知识库（RAG，同 slug 覆盖旧向量）→ 延时返回文章页 */
+/** 保存流程：服务端更新（同事务写入索引任务，由后台 worker 同步 AI 知识库）→ 延时返回文章页 */
 async function saveFlow() {
   try {
     await updateArticle(slug.value, {
@@ -156,24 +156,10 @@ async function saveFlow() {
       cover: cover.value,
       date: date.value || undefined
     })
-    // 同步 AI 知识库（RAG）：失败不阻塞保存结果，提示可稍后在设置中重建
-    let ragNote = ''
-    try {
-      await ragIndexArticle({
-        slug: slug.value,
-        title: title.value.trim(),
-        content: plainText.value
-      })
-    } catch {
-      ragNote = '（AI 知识库同步失败，可稍后在 AI 设置中重建）'
-    }
-    saveSuccess.value = `保存成功${ragNote}，正在返回文章页…`
-    window.setTimeout(
-      () => {
-        router.push({ name: 'blog-detail', params: { slug: slug.value } })
-      },
-      ragNote ? 1500 : 700
-    )
+    saveSuccess.value = '保存成功，正在返回文章页…'
+    window.setTimeout(() => {
+      router.push({ name: 'blog-detail', params: { slug: slug.value } })
+    }, 700)
   } catch (e) {
     saveError.value = apiErrorMessage(e, '保存失败，请稍后重试')
   } finally {

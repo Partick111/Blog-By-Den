@@ -2,7 +2,6 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import dayjs from 'dayjs'
-import { ragDeleteArticle } from '@/api/ai'
 import { deleteArticle, getBlogDetail } from '@/api/blog'
 import { apiErrorMessage } from '@/api/client'
 import { recordArticleView } from '@/api/stats'
@@ -89,7 +88,7 @@ function goEdit() {
   router.push({ name: 'blog-edit', params: { slug: slug.value } })
 }
 
-/** 删除文章：服务端物理删除（仅博主），成功后回列表；同时清理 AI 知识库向量 */
+/** 删除文章：服务端物理删除（仅博主），同事务写入索引任务由后台 worker 异步清理向量 */
 async function doDelete() {
   deleteError.value = ''
   try {
@@ -99,10 +98,7 @@ async function doDelete() {
     confirmingDelete.value = false
     return
   }
-  // 知识库向量清理：不阻塞跳转，失败静默（可在 AI 设置中重建兜底）
-  ragDeleteArticle(slug.value).catch(() => {
-    /* 向量删除失败不影响文章删除结果 */
-  })
+  // 知识库向量清理由后端队列异步执行（失败可重试，不阻塞跳转）
   router.push('/blog')
 }
 

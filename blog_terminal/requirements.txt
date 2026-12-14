@@ -25,6 +25,8 @@ rank_bm25>=0.2
 jieba>=0.42
 # 联网搜索（Bing 网页解析）与 HTML 解析
 lxml>=6.0
+# Markdown 结构化提取（保留标题层级 / 围栏代码 / 表格 / 公式，见 blog/article_text.py）
+markdown-it-py>=3.0
 # ===== 实时流式（AI 助手 WebSocket：Django Channels + daphne ASGI）=====
 channels>=4.3
 daphne>=4.2

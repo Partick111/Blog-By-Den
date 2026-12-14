@@ -2,21 +2,32 @@
 """博客 RAG 知识库模块（LangChain 分块/嵌入 + Milvus 向量库 + 混合检索）
 
 职责：
-- 文章索引：RecursiveCharacterTextSplitter 分块 → 固定嵌入模型向量化 → 写入 Milvus；
-- 文章删除：按 slug 清除该文章的全部分块（删除文章 / 重建知识库时调用）；
+- 文章索引：结构化 section（article_text.ChunkDraft）经 RecursiveCharacterTextSplitter 分块
+  → 固定嵌入模型向量化 → 写入活跃 Milvus 集合（稳定主键 id = "{slug}:{chunk_index}"，
+  携带 heading_path / tags / published_at 元数据）；
+- 文章删除：按 slug 清除该文章的全部分块；
+- 全量重建：先在内存完成全部分块 + 嵌入 → 新建版本化影子集合 → 写入校验 → 原子切换
+  活跃集合指针（失败清理新集合、旧集合与旧指针保持不变）；
 - 混合检索：BM25（jieba 中文分词）+ 向量检索（COSINE），RRF 融合后取 top-k；
 - 状态查询：供 AI 设置弹窗展示知识库概况。
 
-存储：Milvus 数据库 blogRAG（settings.MILVUS_DB_NAME），集合 blog_chunks（settings.AI_RAG_COLLECTION）。
+存储：Milvus 数据库 blogRAG（settings.MILVUS_DB_NAME）。
+- 活跃集合由 .rag_active_collection.json 指针决定（缺失时回退 .rag_embed_meta.json 的
+  collection 字段，再回退 settings.AI_RAG_COLLECTION）；
+- 重建创建版本化集合 "{AI_RAG_COLLECTION}_v{unix_ts}"，校验通过后原子替换指针；
+- 兼容旧集合（自增 INT64 主键、无元数据字段）的读取 / 检索 / 删除，单篇写入遇到旧
+  schema 抛 RAGSchemaOutdatedError，等待「重建知识库」升级后继续。
+
 嵌入模型：全站固定（settings.AI_EMBED_*，openai:text-embedding-3-small，1536 维），用户不可配置；
 提供商注册 / 失败冷却 / 主备降级见 ai_embed.py，向量空间一致性由 .rag_embed_meta.json 约束。
-注意：更换嵌入模型（向量空间变化）时需「重建知识库」（drop + 全量重灌）。
 """
 
 import functools
 import json
 import logging
+import os
 import re
+import tempfile
 import threading
 import time
 from collections import Counter
@@ -29,6 +40,7 @@ from pymilvus import DataType, MilvusClient
 from rank_bm25 import BM25Okapi
 
 from . import ai_embed
+from .article_text import ChunkDraft
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +54,8 @@ _RECALL_K = 8
 _MAX_PER_SLUG = 2
 # slug 白名单：本地文章 slug 由前端生成（字母/数字/中划线/下划线），校验以防 Milvus 表达式注入
 _SLUG_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+# 新 schema 元数据字段（缺其一即视为旧版集合，写入前需重建升级）
+_META_FIELDS = frozenset({"heading_path", "tags", "published_at"})
 # BM25 停用词（疑问词 / 虚词）：不参与关键词检索，避免「都 / 有 / 哪些」等词命中无关文章，
 # 把噪声推到 RRF 融合前列（实测「分块策略都有哪些」靠此类词命中了完全无关的文章）
 _BM25_STOPWORDS = frozenset(
@@ -56,6 +70,10 @@ class RAGConfigError(Exception):
 
 class RAGError(Exception):
     """Milvus / 嵌入服务等运行时错误（视图转为 502）"""
+
+
+class RAGSchemaOutdatedError(RAGError):
+    """活跃集合为旧版 schema（缺元数据字段 / 稳定主键），需要先全量重建知识库"""
 
 
 def _wrap_rag_errors(action: str):
@@ -94,27 +112,91 @@ def _get_splitter() -> RecursiveCharacterTextSplitter:
     return _splitter
 
 
-def split_text(text: str) -> list[str]:
-    """按 RecursiveCharacterTextSplitter 分块并过滤空白块"""
+def _split_plain(text: str) -> list[str]:
     chunks = [c.strip() for c in _get_splitter().split_text(text or "")]
     return [c for c in chunks if c]
 
 
-# ---------------- 模型客户端（提供商注册 / 冷却 / 降级见 ai_embed.py） ----------------
+def _coerce_drafts(value) -> list[ChunkDraft]:
+    """把 str / ChunkDraft 列表 / dict 列表统一规范为 ChunkDraft 列表"""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [ChunkDraft(text=value, heading_path="")]
+    if isinstance(value, ChunkDraft):
+        return [value]
+    result: list[ChunkDraft] = []
+    for item in value:
+        if isinstance(item, ChunkDraft):
+            result.append(item)
+        elif isinstance(item, dict):
+            result.append(
+                ChunkDraft(
+                    text=str(item.get("text") or ""),
+                    heading_path=str(item.get("heading_path") or ""),
+                )
+            )
+        else:
+            result.append(ChunkDraft(text=str(item or ""), heading_path=""))
+    return result
 
-# 知识库向量空间元数据：记录建库时使用的嵌入模型名。
+
+def split_text(drafts: list[ChunkDraft] | str) -> list[ChunkDraft]:
+    """按 section 内分块并继承 heading_path；传 str 时按单个无标题 section 兼容处理"""
+    result: list[ChunkDraft] = []
+    for draft in _coerce_drafts(drafts):
+        heading_path = (draft.heading_path or "").strip()
+        for chunk in _split_plain(draft.text or ""):
+            result.append(ChunkDraft(text=chunk, heading_path=heading_path))
+    return result
+
+
+# ---------------- 元数据 / 版本指针（原子文件写入） ----------------
+
+# 知识库向量空间元数据：记录建库时使用的嵌入模型名与活跃集合名。
 # 不同模型产出的向量不可比较，索引与检索只允许使用与之一致的提供商。
 _META_PATH = Path(settings.BASE_DIR) / ".rag_embed_meta.json"
+# 活跃集合指针（影子集合重建完成后原子替换；优先于元数据中的 collection 字段）
+_POINTER_PATH = Path(settings.BASE_DIR) / ".rag_active_collection.json"
 _space_warned: set[str] = set()
+
+
+def _read_json_dict(path: Path) -> dict:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_text_atomic(path: Path, text: str) -> None:
+    """同目录临时文件 + fsync + os.replace 原子写入（跨平台）"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=path.name + ".", suffix=".tmp", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _write_json_atomic(path: Path, data: dict) -> None:
+    _write_text_atomic(path, json.dumps(data, ensure_ascii=False))
 
 
 def _read_space() -> str | None:
     """读取知识库当前向量空间（模型名）；文件缺失 / 损坏 / 模型已不在配置中均视为未知"""
-    try:
-        data = json.loads(_META_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    model = str(data.get("model") or "").strip()
+    model = str(_read_json_dict(_META_PATH).get("model") or "").strip()
     if not model:
         return None
     # 元数据可能来自已移除的配置：模型不在当前提供商列表里时视为过期，回落到默认空间
@@ -126,23 +208,54 @@ def _read_space() -> str | None:
     return model
 
 
-def _write_space(model: str) -> None:
-    """记录建库使用的模型名（仅重建成功后调用）"""
-    try:
-        _META_PATH.write_text(
-            json.dumps(
-                {"model": model, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S")},
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
-    except OSError as e:  # noqa: BLE001
-        logger.warning("向量空间元数据写入失败：%s", e)
-
-
 def current_space() -> str | None:
     """知识库当前向量空间：优先元数据，无元数据的历史库按主嵌入模型认定"""
     return _read_space() or ai_embed.default_space()
+
+
+def _read_pointer() -> str | None:
+    name = str(_read_json_dict(_POINTER_PATH).get("collection") or "").strip()
+    return name or None
+
+
+def active_collection() -> str:
+    """当前活跃集合名：指针文件 → 元数据 collection → settings.AI_RAG_COLLECTION"""
+    return (
+        _read_pointer()
+        or str(_read_json_dict(_META_PATH).get("collection") or "").strip()
+        or settings.AI_RAG_COLLECTION
+    )
+
+
+def _switch_active(new_collection: str, model: str) -> None:
+    """切换活跃集合：先写元数据（model + collection），再原子替换指针文件。
+
+    任一步失败时回滚元数据并抛异常（旧指针 / 旧集合保持原样），由调用方清理新集合。
+    """
+    old_meta_raw: str | None
+    try:
+        old_meta_raw = Path(_META_PATH).read_text(encoding="utf-8")
+    except OSError:
+        old_meta_raw = None
+    updated_at = time.strftime("%Y-%m-%dT%H:%M:%S")
+    try:
+        _write_json_atomic(
+            _META_PATH,
+            {"model": model, "collection": new_collection, "updated_at": updated_at},
+        )
+        _write_json_atomic(
+            _POINTER_PATH,
+            {"collection": new_collection, "updated_at": updated_at},
+        )
+    except Exception:
+        try:
+            if old_meta_raw is not None:
+                _write_text_atomic(_META_PATH, old_meta_raw)
+            else:
+                Path(_META_PATH).unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001
+            pass
+        raise
 
 
 def make_embedder():
@@ -226,13 +339,46 @@ def _safe_slug(slug: str) -> str:
     return slug
 
 
+def _truncate_utf8(value: str, max_bytes: int) -> str:
+    """按 UTF-8 字节上限截断字符串（Milvus VARCHAR max_length 以字节计）"""
+    text = value or ""
+    if len(text.encode("utf-8")) <= max_bytes:
+        return text
+    out: list[str] = []
+    used = 0
+    for ch in text:
+        size = len(ch.encode("utf-8"))
+        if used + size > max_bytes:
+            break
+        out.append(ch)
+        used += size
+    return "".join(out)
+
+
 # ---------------- 集合管理 ----------------
 
-def _collection_dim(client: MilvusClient) -> int | None:
+def _describe_fields(client: MilvusClient, collection: str) -> set[str]:
+    try:
+        info = client.describe_collection(collection_name=collection)
+    except Exception:  # noqa: BLE001
+        return set()
+    return {
+        str(field.get("name"))
+        for field in (info.get("fields") or [])
+        if isinstance(field, dict) and field.get("name")
+    }
+
+
+def _supports_metadata(client: MilvusClient, collection: str) -> bool:
+    """判断集合是否为新版 schema（带 heading_path / tags / published_at 元数据字段）"""
+    return _META_FIELDS <= _describe_fields(client, collection)
+
+
+def _collection_dim(client: MilvusClient, collection: str) -> int | None:
     """读取现有集合的向量维度（集合不存在返回 None）"""
-    if not client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
+    if not client.has_collection(collection_name=collection):
         return None
-    info = client.describe_collection(collection_name=settings.AI_RAG_COLLECTION)
+    info = client.describe_collection(collection_name=collection)
     for field in info.get("fields", []) or []:
         if field.get("name") != "vector":
             continue
@@ -242,49 +388,70 @@ def _collection_dim(client: MilvusClient) -> int | None:
     return None
 
 
-def _ensure_collection(client: MilvusClient, dim: int) -> None:
-    """首次索引时按嵌入模型维度创建集合（COSINE + AUTOINDEX）"""
-    if client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
-        return
-    schema = MilvusClient.create_schema(auto_id=True, enable_dynamic_field=False)
-    schema.add_field("id", DataType.INT64, is_primary=True)
+def _new_collection_name(client: MilvusClient) -> str:
+    """生成版本化影子集合名：{base}_v{unix_ts}（同秒冲突追加序号）"""
+    base = str(settings.AI_RAG_COLLECTION or "blog_chunks")
+    ts = int(time.time())
+    name = f"{base}_v{ts}"
+    n = 2
+    while client.has_collection(collection_name=name):
+        name = f"{base}_v{ts}_{n}"
+        n += 1
+    return name
+
+
+def _create_v2_collection(client: MilvusClient, collection: str, dim: int) -> None:
+    """创建新版 schema 集合（VARCHAR 稳定主键 + 结构化元数据字段，COSINE + AUTOINDEX）"""
+    schema = MilvusClient.create_schema(auto_id=False, enable_dynamic_field=False)
+    schema.add_field("id", DataType.VARCHAR, is_primary=True, max_length=255)
     schema.add_field("slug", DataType.VARCHAR, max_length=200)
     schema.add_field("title", DataType.VARCHAR, max_length=500)
     schema.add_field("chunk_index", DataType.INT64)
     schema.add_field("text", DataType.VARCHAR, max_length=8192)
+    schema.add_field("heading_path", DataType.VARCHAR, max_length=500)
+    schema.add_field("tags", DataType.VARCHAR, max_length=500)
+    schema.add_field("published_at", DataType.VARCHAR, max_length=32)
     schema.add_field("vector", DataType.FLOAT_VECTOR, dim=dim)
     index_params = client.prepare_index_params()
     # Milvus Lite 仅内置 FLAT 索引；HTTP 服务端用 AUTOINDEX（自动选优）
     index_type = "AUTOINDEX" if settings.MILVUS_URI.startswith("http") else "FLAT"
     index_params.add_index(field_name="vector", index_type=index_type, metric_type="COSINE")
     client.create_collection(
-        collection_name=settings.AI_RAG_COLLECTION, schema=schema, index_params=index_params
+        collection_name=collection, schema=schema, index_params=index_params
     )
     # 新建集合默认已加载；显式一次确保后续立即写入/检索可见（幂等）
-    client.load_collection(collection_name=settings.AI_RAG_COLLECTION)
+    client.load_collection(collection_name=collection)
 
 
-def _ensure_loaded(client: MilvusClient) -> None:
+def _drop_collection_best_effort(client: MilvusClient, collection: str) -> None:
+    try:
+        if collection and client.has_collection(collection_name=collection):
+            client.drop_collection(collection_name=collection)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Milvus 集合清理失败（%s）：%s", collection, str(e)[:160])
+
+
+def _ensure_loaded(client: MilvusClient, collection: str) -> None:
     """确保集合已加载进内存（幂等），读（search/query）前必须调用。
 
     Milvus 服务重启后，已持久化的集合会变为 released 状态，此时
     search/query 报 code=101（Collection ... is in state 'released'），
     数据并未丢失，重新 load 即可恢复检索。
     """
-    if not client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
+    if not client.has_collection(collection_name=collection):
         return
     try:
-        client.load_collection(collection_name=settings.AI_RAG_COLLECTION)
+        client.load_collection(collection_name=collection)
     except Exception as e:  # noqa: BLE001
         # load 失败不阻断读路径（Milvus Lite 常驻已加载；HTTP 服务端失败时由后续查询报出具体错误）
-        logger.warning("Milvus 集合加载失败（继续尝试直接查询）：%s", str(e)[:160])
+        logger.warning("Milvus 集合加载失败（%s）：%s", collection, str(e)[:160])
 
 
-def _delete_slug(client: MilvusClient, slug: str) -> None:
+def _delete_slug(client: MilvusClient, collection: str, slug: str) -> None:
     """删除某文章的全部分块（slug 已通过白名单校验）"""
-    if not client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
+    if not client.has_collection(collection_name=collection):
         return
-    client.delete(collection_name=settings.AI_RAG_COLLECTION, filter=f'slug == "{slug}"')
+    client.delete(collection_name=collection, filter=f'slug == "{slug}"')
 
 
 # ---------------- 索引 / 删除 ----------------
@@ -297,15 +464,32 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return dot / (na * nb) if na and nb else 0.0
 
 
-def _embed_chunk_texts(space: str | None, title: str, chunks: list[str]) -> list[list[float]]:
-    """分块文本向量化（标题拼入块首，增强主题相关性召回）
+def _embed_input(title: str, chunk: str, heading_path: str = "") -> str:
+    """嵌入输入：块首拼《标题》/ 小节路径，增强主题相关性召回（落库文本仍为原块）"""
+    prefix = f"《{title}》" if title else ""
+    if heading_path:
+        prefix = f"{prefix}/{heading_path}" if prefix else heading_path
+    return f"{prefix}\n{chunk}" if prefix else chunk
+
+
+def _embed_chunk_texts(
+    space: str | None,
+    title: str,
+    chunks: list[str],
+    headings: list[str] | None = None,
+) -> list[list[float]]:
+    """分块文本向量化（标题 / 小节路径拼入块首，增强主题相关性召回）
 
     抽样校验：acedata 偶发整批返回异常向量（与真实结果近乎正交，实测 16 条批量整批异常），
     每次批嵌入后重嵌首条比对（cos > 0.9 视为正常），异常则整批重试；
     仍异常时交给 _with_embed 切换到下一个提供商，全部不可用才报错中止，
     避免坏向量写入知识库。
     """
-    inputs = [f"{title}\n{c}" if title else c for c in chunks]
+    heading_list = list(headings or [""] * len(chunks))
+    inputs = [
+        _embed_input(title, chunk, heading_path)
+        for chunk, heading_path in zip(chunks, heading_list)
+    ]
 
     def run(client):
         for attempt in range(3):
@@ -321,145 +505,183 @@ def _embed_chunk_texts(space: str | None, title: str, chunks: list[str]) -> list
     return _with_embed("分块向量化", run, space)
 
 
-@_wrap_rag_errors("文章索引")
-def index_article(slug: str, title: str, content: str) -> int:
-    """索引单篇文章（保存 / 编辑文章后调用）
+def _normalize_tags(tags) -> list[str]:
+    if tags is None:
+        return []
+    if isinstance(tags, str):
+        raw = tags.strip()
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = [part.strip() for part in raw.split(",")]
+        tags = parsed
+    if isinstance(tags, (list, tuple)):
+        out: list[str] = []
+        for item in tags:
+            text = str(item).strip()
+            if text and text not in out:
+                out.append(text)
+        return out
+    text = str(tags).strip()
+    return [text] if text else []
 
-    - 分块 → 嵌入成功之后，才清除该 slug 的旧分块并写入新分块
-      （嵌入失败时保留旧数据，避免「编辑失败反而丢索引」）；
-    - flush 保证保存后立即可被检索到；
-    - 内容为空时仅执行清除，返回 0。
+
+def _tags_json(tags) -> str:
+    """标签列表 → JSON 字符串（控制 UTF-8 字节数不超过 Milvus VARCHAR(500)）"""
+    items = _normalize_tags(tags)
+    while items:
+        encoded = json.dumps(items, ensure_ascii=False)
+        if len(encoded.encode("utf-8")) <= 500:
+            return encoded
+        items.pop()
+    return "[]"
+
+
+def _build_rows(
+    slug: str,
+    title: str,
+    chunks: list[ChunkDraft],
+    vectors: list[list[float]],
+    tags_json: str,
+    published_at: str,
+) -> list[dict]:
+    display_title = _truncate_utf8(title or slug, 500)
+    date_text = _truncate_utf8(str(published_at or ""), 32)
+    rows: list[dict] = []
+    for idx, (chunk, vector) in enumerate(zip(chunks, vectors)):
+        rows.append(
+            {
+                "id": f"{slug}:{idx}",
+                "slug": slug,
+                "title": display_title,
+                "chunk_index": idx,
+                "text": chunk.text,
+                "heading_path": _truncate_utf8(chunk.heading_path or "", 500),
+                "tags": tags_json,
+                "published_at": date_text,
+                "vector": vector,
+            }
+        )
+    return rows
+
+
+@_wrap_rag_errors("文章索引")
+def index_article(
+    slug: str,
+    title: str,
+    content,
+    *,
+    tags=None,
+    published_at: str = "",
+) -> int:
+    """索引单篇文章（由 IndexJob worker 调用，直接使用数据库原文结构化 section）
+
+    - content 可为 ChunkDraft 列表（推荐，article_to_text 输出）或纯文本字符串（兼容）；
+    - 先完成分块与嵌入，再以稳定主键 id = "{slug}:{chunk_index}" upsert 覆盖（无 delete 窗口），
+      并补删文章变短后的尾部残留块（filter: slug == X and chunk_index >= new_count）；
+    - 活跃集合为旧版 schema 时抛 RAGSchemaOutdatedError（不写旧集合，等待重建升级）；
+    - 活跃集合不存在时自动创建版本化新集合并原子切换指针；
+    - 内容为空时清除该 slug 的旧分块，返回 0。
     """
     slug = _safe_slug(slug)
     title = (title or "").strip()
+    chunks = split_text(_coerce_drafts(content))
     client = _client()
+    collection = active_collection()
 
-    chunks = split_text(content)
     if not chunks:
-        _delete_slug(client, slug)
+        if client.has_collection(collection_name=collection):
+            _ensure_loaded(client, collection)
+            _delete_slug(client, collection, slug)
+            client.flush(collection_name=collection)
         _invalidate_bm25()
         return 0
 
-    space = current_space()
-    dim = _collection_dim(client)
-    if dim is None:
-        dim = len(_with_embed("维度探测", lambda c: c.embed_query("维度探测"), space))
-        _ensure_collection(client, dim)
+    existed = client.has_collection(collection_name=collection)
+    dim: int | None = None
+    if existed:
+        if not _supports_metadata(client, collection):
+            raise RAGSchemaOutdatedError(
+                "知识库集合为旧版结构（缺少结构化元数据字段 / 稳定主键），"
+                "请先在 AI 设置中点击「重建知识库」升级后重试"
+            )
+        dim = _collection_dim(client, collection)
 
-    vectors = _embed_chunk_texts(space, title, chunks)
-    if vectors and len(vectors[0]) != dim:
+    space = current_space()
+    texts = [chunk.text for chunk in chunks]
+    headings = [chunk.heading_path for chunk in chunks]
+    vectors = _embed_chunk_texts(space, title, texts, headings)
+    if len(vectors) != len(chunks):
+        raise RAGError("嵌入服务返回的向量数量与分块数不一致")
+    if dim is not None and len(vectors[0]) != dim:
         raise RAGError(
             f"当前嵌入模型向量维度（{len(vectors[0])}）与知识库集合（{dim}）不一致，"
             "请点击「重建知识库」后重试"
         )
 
-    # 新向量已就绪：此时才清除旧分块（作为覆盖写入）
-    _delete_slug(client, slug)
-    rows = [
-        {"slug": slug, "title": title or slug, "chunk_index": i, "text": chunk, "vector": vector}
-        for i, (chunk, vector) in enumerate(zip(chunks, vectors))
-    ]
-    client.insert(collection_name=settings.AI_RAG_COLLECTION, data=rows)
-    client.flush(collection_name=settings.AI_RAG_COLLECTION)
+    if not existed:
+        dim = len(vectors[0])
+        new_name = _new_collection_name(client)
+        created_new = False
+        rows = _build_rows(
+            slug, title or slug, chunks, vectors, _tags_json(tags), published_at
+        )
+        try:
+            _create_v2_collection(client, new_name, dim)
+            created_new = True
+            # 先写入并 flush，再原子切换指针：切换前任一步失败都不会暴露空集合
+            client.upsert(collection_name=new_name, data=rows)
+            client.flush(collection_name=new_name)
+            _switch_active(new_name, space)
+        except Exception as e:  # noqa: BLE001
+            if created_new:
+                _drop_collection_best_effort(client, new_name)
+            if isinstance(e, (RAGError, RAGConfigError)):
+                raise
+            raise RAGError(f"知识库集合初始化失败：{str(e)[:160]}") from e
+        collection = new_name
+    else:
+        _ensure_loaded(client, collection)
+        rows = _build_rows(
+            slug, title or slug, chunks, vectors, _tags_json(tags), published_at
+        )
+        # 稳定主键 upsert：同 id 直接覆盖，避免「先 delete 再 insert」的丢失窗口
+        client.upsert(collection_name=collection, data=rows)
+        client.flush(collection_name=collection)
+        # 文章变短时清理旧尾部块（新块 0..n-1 已覆盖，仅需删除 >= n 的残留）
+        client.delete(
+            collection_name=collection,
+            filter=f'slug == "{slug}" and chunk_index >= {len(rows)}',
+        )
+        client.flush(collection_name=collection)
     _invalidate_bm25()
-    logger.info("RAG 索引文章 %s：%d 个分块", slug, len(rows))
+    logger.info("RAG 索引文章 %s：%d 个分块（集合 %s）", slug, len(rows), collection)
     return len(rows)
 
 
 @_wrap_rag_errors("文章向量删除")
 def delete_article(slug: str) -> int:
-    """删除文章的全部向量（删除文章后调用）；返回清理的分块数"""
+    """删除文章的全部向量（IndexJob delete 任务调用）；返回清理的分块数"""
     slug = _safe_slug(slug)
     client = _client()
+    collection = active_collection()
     count = 0
-    if client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
-        _ensure_loaded(client)
+    if client.has_collection(collection_name=collection):
+        _ensure_loaded(client, collection)
         rows = client.query(
-            collection_name=settings.AI_RAG_COLLECTION,
+            collection_name=collection,
             filter=f'slug == "{slug}"',
             output_fields=["chunk_index"],
             limit=_QUERY_LIMIT,
         )
         count = len(rows)
-        _delete_slug(client, slug)
-        client.flush(collection_name=settings.AI_RAG_COLLECTION)
+        _delete_slug(client, collection, slug)
+        client.flush(collection_name=collection)
     _invalidate_bm25()
     logger.info("RAG 删除文章 %s：清理 %d 个分块", slug, count)
     return count
-
-
-@_wrap_rag_errors("知识库重建")
-def rebuild(articles: list[dict]) -> dict:
-    """全量重建知识库（原子操作）：先在内存完成全部分块 + 嵌入，全部成功后才替换集合
-
-    - 嵌入失败（API Key 失效 / 网络故障）时不改动现有集合，保证「重建失败不清空」；
-    - articles: [{slug, title, content}]（content 为纯文本）
-    返回 {indexed, chunks, failed: [{slug, error}]}；failed 非空时 indexed 恒为 0，集合保持原样。
-    """
-    # ① 真实调用一次嵌入 API 提前验证可用（key 失效时快速失败，不触碰 Milvus）
-    # 重建允许切换向量空间：新集合按主嵌入模型的维度重新创建，成功后写入元数据
-    space = ai_embed.default_space()
-    if not space:
-        raise RAGConfigError("嵌入模型未配置：请先在 .env 填写 AI_EMBED_API_KEY")
-    try:
-        probe_vec = _with_embed("嵌入模型探活", lambda c: c.embed_query("维度探测"), space)
-    except RAGError as e:
-        raise RAGError(f"嵌入模型当前不可用（现有知识库未改动）：{e}") from e
-
-    # ② 内存中完成全部文章的分块 + 向量化（此阶段不接触 Milvus）
-    prepared: list[tuple[str, str, list[str], list[list[float]]]] = []
-    failed: list[dict] = []
-    for article in articles or []:
-        slug = str(article.get("slug") or "").strip()
-        try:
-            slug = _safe_slug(slug)
-            title = str(article.get("title") or "").strip()
-            chunks = split_text(str(article.get("content") or ""))
-            if not chunks:
-                continue
-            vectors = _embed_chunk_texts(space, title, chunks)
-            if vectors and len(vectors[0]) != len(probe_vec):
-                raise RAGError(
-                    f"向量维度不一致（{len(vectors[0])} != {len(probe_vec)}），该提供商不可用于本次重建"
-                )
-            prepared.append((slug, title or slug, chunks, vectors))
-        except Exception as e:  # noqa: BLE001
-            logger.warning("RAG 重建准备文章 %s 失败：%s", slug, e)
-            failed.append({"slug": slug, "error": str(e)[:160]})
-
-    # ③ 任一篇失败即中止：旧集合原样保留，避免被清空或写入半新半旧数据
-    if failed or not prepared:
-        return {"indexed": 0, "chunks": 0, "failed": failed}
-
-    # ④ 全部就绪：此时才替换集合并批量写入
-    client = _client()
-    if client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
-        client.drop_collection(collection_name=settings.AI_RAG_COLLECTION)
-    _ensure_collection(client, len(probe_vec))
-
-    rows = [
-        {"slug": slug, "title": title, "chunk_index": i, "text": chunk, "vector": vector}
-        for slug, title, chunks, vectors in prepared
-        for i, (chunk, vector) in enumerate(zip(chunks, vectors))
-    ]
-    client.insert(collection_name=settings.AI_RAG_COLLECTION, data=rows)
-    client.flush(collection_name=settings.AI_RAG_COLLECTION)
-    _invalidate_bm25()
-    _write_space(space)
-    logger.info("RAG 知识库重建完成：%d 篇文章 / %d 个分块", len(prepared), len(rows))
-    return {"indexed": len(prepared), "chunks": len(rows), "failed": []}
-
-
-# ---------------- BM25 语料（内存缓存，索引变更后失效） ----------------
-
-_bm25_lock = threading.Lock()
-_bm25_state: dict = {"bm25": None, "docs": None}
-
-
-def _invalidate_bm25() -> None:
-    with _bm25_lock:
-        _bm25_state["bm25"] = None
-        _bm25_state["docs"] = None
 
 
 def _row_dict(row) -> dict:
@@ -472,36 +694,28 @@ def _row_dict(row) -> dict:
         return {}
 
 
-def _all_chunks(client: MilvusClient) -> list[dict]:
-    if not client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
-        return []
-    _ensure_loaded(client)
+def _count_rows(client: MilvusClient, collection: str) -> int:
+    """统计新版集合行数：优先 query count(*)（get_collection_stats 在 upsert 后不准确）"""
+    try:
+        rows = client.query(
+            collection_name=collection,
+            filter="chunk_index >= 0",
+            output_fields=["count(*)"],
+        )
+        if rows:
+            row = _row_dict(rows[0])
+            if "count(*)" in row:
+                return int(row["count(*)"])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("集合 count(*) 查询失败，回退全量 query 统计：%s", str(e)[:120])
     rows = client.query(
-        collection_name=settings.AI_RAG_COLLECTION,
-        filter="id >= 0",
-        output_fields=["slug", "title", "chunk_index", "text"],
+        collection_name=collection,
+        filter="chunk_index >= 0",
+        output_fields=["id"],
         limit=_QUERY_LIMIT,
     )
-    return [_row_dict(r) for r in rows]
+    return len(rows)
 
-
-def _get_bm25(client: MilvusClient):
-    """构建（或复用缓存）BM25 索引：语料 = jieba 分词后的「标题 + 分块文本」"""
-    with _bm25_lock:
-        if _bm25_state["bm25"] is not None:
-            return _bm25_state["bm25"], _bm25_state["docs"]
-    docs = _all_chunks(client)
-    if not docs:
-        return None, []
-    corpus = [list(jieba.cut(f"{d.get('title') or ''} {d.get('text') or ''}")) for d in docs]
-    bm25 = BM25Okapi(corpus)
-    with _bm25_lock:
-        _bm25_state["bm25"] = bm25
-        _bm25_state["docs"] = docs
-    return bm25, docs
-
-
-# ---------------- 混合检索（BM25 + 向量，RRF 融合） ----------------
 
 def _get_attr(obj, key, default=None):
     if isinstance(obj, dict):
@@ -509,16 +723,226 @@ def _get_attr(obj, key, default=None):
     return getattr(obj, key, default)
 
 
+def _verify_sample_search(client: MilvusClient, collection: str, row: dict) -> bool:
+    """重建校验：用首条向量做一次 search，确认命中新集合自身内容"""
+    try:
+        res = client.search(
+            collection_name=collection,
+            data=[row["vector"]],
+            limit=1,
+            output_fields=["id"],
+        )
+        hits = list(res[0]) if res and len(res) > 0 and res[0] is not None else []
+        if not hits:
+            return False
+        hit = hits[0]
+        hit_id = _get_attr(hit, "id")
+        if hit_id is None:
+            entity = _get_attr(hit, "entity") or {}
+            hit_id = _get_attr(entity, "id")
+        return str(hit_id) == str(row["id"])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("重建抽样检索校验异常：%s", str(e)[:160])
+        return False
+
+
+@_wrap_rag_errors("知识库重建")
+def rebuild(articles: list[dict]) -> dict:
+    """全量重建知识库（影子集合 + 原子指针切换）
+
+    步骤：
+    1. 嵌入模型探活；内存中完成全部分块 + 向量化（任一篇失败即中止，不触碰 Milvus）；
+    2. 新建版本化影子集合 {AI_RAG_COLLECTION}_v{unix_ts}，写入 + flush；
+    3. 校验：query count(*) 数量与预期一致 + 抽样 search 命中自身；
+    4. 元数据（model + collection）与指针文件原子切换，使新集合生效；
+    5. 失效 BM25 缓存，best-effort 删除旧集合。
+
+    失败时清理新集合，旧集合与旧指针保持不变。
+    articles: [{slug, title, drafts|content, tags, published_at}]
+    返回 {indexed, chunks, failed: [{slug, error}]}；failed 非空时 indexed 恒为 0。
+    """
+    # ① 真实调用一次嵌入 API 提前验证可用（key 失效时快速失败，不触碰 Milvus）
+    # 重建允许切换向量空间：新集合按主嵌入模型的维度重新创建，成功后写入元数据
+    space = ai_embed.default_space()
+    if not space:
+        raise RAGConfigError("嵌入模型未配置：请先在 .env 填写 AI_EMBED_API_KEY")
+    try:
+        probe_vec = _with_embed("嵌入模型探活", lambda c: c.embed_query("维度探测"), space)
+    except RAGError as e:
+        raise RAGError(f"嵌入模型当前不可用（现有知识库未改动）：{e}") from e
+    probe_dim = len(probe_vec)
+
+    # ② 内存中完成全部文章的分块 + 向量化（此阶段不接触 Milvus）
+    prepared: list[dict] = []
+    failed: list[dict] = []
+    for raw in articles or []:
+        item = raw if isinstance(raw, dict) else {}
+        raw_slug = str(item.get("slug") or "").strip()
+        try:
+            slug = _safe_slug(raw_slug)
+            title = str(item.get("title") or "").strip()
+            source = item.get("drafts") if "drafts" in item else item.get("content")
+            chunks = split_text(_coerce_drafts(source))
+            if not chunks:
+                continue
+            texts = [chunk.text for chunk in chunks]
+            headings = [chunk.heading_path for chunk in chunks]
+            vectors = _embed_chunk_texts(space, title, texts, headings)
+            if len(vectors) != len(chunks):
+                raise RAGError("嵌入服务返回的向量数量与分块数不一致")
+            if vectors and len(vectors[0]) != probe_dim:
+                raise RAGError(
+                    f"向量维度不一致（{len(vectors[0])} != {probe_dim}），"
+                    "该提供商不可用于本次重建"
+                )
+            prepared.append(
+                {
+                    "slug": slug,
+                    "title": title or slug,
+                    "chunks": chunks,
+                    "vectors": vectors,
+                    "tags": _tags_json(item.get("tags")),
+                    "published_at": str(item.get("published_at") or ""),
+                }
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("RAG 重建准备文章 %s 失败：%s", raw_slug, e)
+            failed.append({"slug": raw_slug, "error": str(e)[:160]})
+
+    # ③ 任一篇失败即中止：旧集合原样保留，避免被清空或写入半新半旧数据
+    if failed or not prepared:
+        return {"indexed": 0, "chunks": 0, "failed": failed}
+
+    rows: list[dict] = []
+    for entry in prepared:
+        rows.extend(
+            _build_rows(
+                entry["slug"],
+                entry["title"],
+                entry["chunks"],
+                entry["vectors"],
+                entry["tags"],
+                entry["published_at"],
+            )
+        )
+
+    # ④ 影子集合：独立创建并写入，全部校验通过后才切换指针
+    client = _client()
+    old_collection = active_collection()
+    old_exists = client.has_collection(collection_name=old_collection)
+    new_name = _new_collection_name(client)
+    created = False
+    try:
+        _create_v2_collection(client, new_name, probe_dim)
+        created = True
+        client.insert(collection_name=new_name, data=rows)
+        client.flush(collection_name=new_name)
+        actual = _count_rows(client, new_name)
+        if actual != len(rows):
+            raise RAGError(f"重建校验失败：集合行数（{actual}）与预期（{len(rows)}）不一致")
+        if not _verify_sample_search(client, new_name, rows[0]):
+            raise RAGError("重建校验失败：抽样检索未命中新集合自身内容")
+        _switch_active(new_name, space)
+    except Exception as e:  # noqa: BLE001
+        if created:
+            _drop_collection_best_effort(client, new_name)
+        if isinstance(e, (RAGError, RAGConfigError)):
+            raise
+        raise RAGError(f"知识库重建失败：{str(e)[:200]}") from e
+
+    _invalidate_bm25()
+    if old_exists and old_collection and old_collection != new_name:
+        _drop_collection_best_effort(client, old_collection)
+    logger.info(
+        "RAG 知识库重建完成：%d 篇文章 / %d 个分块，活跃集合 %s",
+        len(prepared),
+        len(rows),
+        new_name,
+    )
+    return {"indexed": len(prepared), "chunks": len(rows), "failed": []}
+
+
+# ---------------- BM25 语料（内存缓存，索引变更 / 集合切换后失效） ----------------
+
+_bm25_lock = threading.Lock()
+_bm25_state: dict = {"collection": None, "bm25": None, "docs": None}
+
+
+def _invalidate_bm25() -> None:
+    with _bm25_lock:
+        _bm25_state["collection"] = None
+        _bm25_state["bm25"] = None
+        _bm25_state["docs"] = None
+
+
+def _all_chunks(client: MilvusClient) -> list[dict]:
+    collection = active_collection()
+    if not client.has_collection(collection_name=collection):
+        return []
+    _ensure_loaded(client, collection)
+    if _supports_metadata(client, collection):
+        filter_expr = "chunk_index >= 0"
+        output_fields = [
+            "slug",
+            "title",
+            "chunk_index",
+            "text",
+            "heading_path",
+            "tags",
+            "published_at",
+        ]
+    else:
+        # 旧版集合：自增 INT64 主键（id >= 0 匹配全部行），无元数据字段
+        filter_expr = "id >= 0"
+        output_fields = ["slug", "title", "chunk_index", "text"]
+    rows = client.query(
+        collection_name=collection,
+        filter=filter_expr,
+        output_fields=output_fields,
+        limit=_QUERY_LIMIT,
+    )
+    return [_row_dict(r) for r in rows]
+
+
+def _get_bm25(client: MilvusClient):
+    """构建（或复用缓存）BM25 索引：语料 = jieba 分词后的「标题 + 分块文本」"""
+    collection = active_collection()
+    with _bm25_lock:
+        if _bm25_state["bm25"] is not None and _bm25_state.get("collection") == collection:
+            return _bm25_state["bm25"], _bm25_state["docs"]
+    docs = _all_chunks(client)
+    if not docs:
+        return None, []
+    corpus = [list(jieba.cut(f"{d.get('title') or ''} {d.get('text') or ''}")) for d in docs]
+    bm25 = BM25Okapi(corpus)
+    with _bm25_lock:
+        _bm25_state["collection"] = collection
+        _bm25_state["bm25"] = bm25
+        _bm25_state["docs"] = docs
+    return bm25, docs
+
+
+# ---------------- 混合检索（BM25 + 向量，RRF 融合） ----------------
+
 def _hit_to_doc(hit) -> dict:
-    """Milvus 检索命中 → {slug,title,text,chunk_index,vector_sim}（兼容不同返回形态）"""
+    """Milvus 检索命中 → {slug,title,text,chunk_index,heading_path,tags,published_at,vector_sim}"""
     entity = _get_attr(hit, "entity") or {}
+
     def pick(key, default=None):
-        return _get_attr(entity, key, None) if _get_attr(entity, key, None) is not None else _get_attr(hit, key, default)
+        return (
+            _get_attr(entity, key, None)
+            if _get_attr(entity, key, None) is not None
+            else _get_attr(hit, key, default)
+        )
+
     return {
         "slug": pick("slug"),
         "title": pick("title"),
         "text": pick("text"),
         "chunk_index": pick("chunk_index", 0) or 0,
+        "heading_path": pick("heading_path", "") or "",
+        "tags": pick("tags", "") or "",
+        "published_at": pick("published_at", "") or "",
         "vector_sim": float(_get_attr(hit, "distance", 0.0) or 0.0),
     }
 
@@ -526,7 +950,8 @@ def _hit_to_doc(hit) -> dict:
 def hybrid_search(question: str, top_k: int | None = None) -> dict:
     """混合检索：向量（COSINE）+ BM25（jieba），RRF 融合
 
-    返回 {"docs": [{slug,title,text,score,vector_sim}], "has_content": bool, "best_sim": float}
+    返回 {"docs": [{slug,title,text,heading_path,tags,published_at,score,vector_sim}],
+          "has_content": bool, "best_sim": float}
     has_content 以向量最高相似度与阈值（settings.AI_RAG_SCORE_THRESHOLD）比较判定；
     低于阈值视为「博客没有相应内容」，由问答图转入联网搜索分支。
     """
@@ -536,20 +961,25 @@ def hybrid_search(question: str, top_k: int | None = None) -> dict:
         return {"docs": [], "has_content": False, "best_sim": 0.0}
 
     client = _client()
-    if not client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
+    collection = active_collection()
+    if not client.has_collection(collection_name=collection):
         return {"docs": [], "has_content": False, "best_sim": 0.0}
-    _ensure_loaded(client)
+    _ensure_loaded(client, collection)
 
     query_vec = _with_embed("嵌入模型调用", lambda c: c.embed_query(question))
+
+    output_fields = ["slug", "title", "text", "chunk_index"]
+    if _supports_metadata(client, collection):
+        output_fields += ["heading_path", "tags", "published_at"]
 
     # ① 向量检索（COSINE 相似度，越大越相关；索引写入时已 flush，直接检索可见）
     vec_docs: list[dict] = []
     try:
         raw = client.search(
-            collection_name=settings.AI_RAG_COLLECTION,
+            collection_name=collection,
             data=[query_vec],
             limit=_RECALL_K,
-            output_fields=["slug", "title", "text", "chunk_index"],
+            output_fields=output_fields,
         )
         first = list(raw[0]) if raw and len(raw) > 0 and raw[0] is not None else []
         vec_docs = [_hit_to_doc(h) for h in first]
@@ -575,6 +1005,9 @@ def hybrid_search(question: str, top_k: int | None = None) -> dict:
                         "title": row.get("title"),
                         "text": row.get("text"),
                         "chunk_index": row.get("chunk_index", 0),
+                        "heading_path": row.get("heading_path", ""),
+                        "tags": row.get("tags", ""),
+                        "published_at": row.get("published_at", ""),
                         "vector_sim": None,
                     }
                 )
@@ -632,25 +1065,35 @@ def hybrid_search(question: str, top_k: int | None = None) -> dict:
 # ---------------- 状态 ----------------
 
 def get_status() -> dict:
-    """知识库状态（供 AI 设置弹窗展示）：文章数 / 分块数 / 已索引 slug 列表"""
+    """知识库状态（供 AI 设置弹窗展示）：文章数 / 分块数 / 已索引 slug 列表 / 活跃集合名"""
+    collection = active_collection()
     try:
         client = _client()
     except RAGError as e:
         return {
             "milvus_ok": False,
             "collection_exists": False,
+            "collection": collection,
             "chunks": 0,
             "articles": 0,
             "slugs": [],
             "detail": str(e),
         }
-    if not client.has_collection(collection_name=settings.AI_RAG_COLLECTION):
-        return {"milvus_ok": True, "collection_exists": False, "chunks": 0, "articles": 0, "slugs": []}
+    if not client.has_collection(collection_name=collection):
+        return {
+            "milvus_ok": True,
+            "collection_exists": False,
+            "collection": collection,
+            "chunks": 0,
+            "articles": 0,
+            "slugs": [],
+        }
     try:
-        _ensure_loaded(client)
+        _ensure_loaded(client, collection)
+        filter_expr = "chunk_index >= 0" if _supports_metadata(client, collection) else "id >= 0"
         rows = client.query(
-            collection_name=settings.AI_RAG_COLLECTION,
-            filter="id >= 0",
+            collection_name=collection,
+            filter=filter_expr,
             output_fields=["slug"],
             limit=_QUERY_LIMIT,
         )
@@ -658,6 +1101,7 @@ def get_status() -> dict:
         return {
             "milvus_ok": False,
             "collection_exists": True,
+            "collection": collection,
             "chunks": 0,
             "articles": 0,
             "slugs": [],
@@ -667,6 +1111,7 @@ def get_status() -> dict:
     return {
         "milvus_ok": True,
         "collection_exists": True,
+        "collection": collection,
         "chunks": len(rows),
         "articles": len(counter),
         "slugs": sorted(counter.keys()),

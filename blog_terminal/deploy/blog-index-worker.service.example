@@ -1,0 +1,27 @@
+[Unit]
+# 知识库索引后台 worker（消费 IndexJob 队列：文章发布/编辑/删除后异步同步 Milvus）
+# 安装示例（路径按实际部署调整）：
+#   sudo cp deploy/blog-index-worker.service.example /etc/systemd/system/blog-index-worker.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now blog-index-worker
+#   sudo journalctl -u blog-index-worker -f
+# 说明：单实例即可（select_for_update(skip_locked=True) 支持多实例，但单实例足够）；
+# 也可改用 --once + systemd timer / cron 每 30 秒执行一次，无需常驻进程。
+Description=Blog AI index worker (IndexJob queue consumer)
+After=network.target mysql.service
+Wants=mysql.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/Blog-By-Den/blog_terminal
+ExecStart=/home/ubuntu/Blog-By-Den/blog_terminal/.venv/bin/python manage.py run_index_worker --sleep 5
+Restart=always
+RestartSec=5
+# 停止时给正在执行的任务留出收尾时间
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

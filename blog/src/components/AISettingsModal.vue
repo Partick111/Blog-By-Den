@@ -16,8 +16,9 @@
  * - API Key 由后端加密存储（Fernet，密文 enc:v1: 前缀），仅用于本站服务器代你调用所选大模型；
  *   留空表示不修改（后端保留已保存的 Key；已配置时 placeholder 展示打码值）；
  * - 保存调用 PUT /api/ai/config/（登录即可，按用户隔离）；测试连通性可先测后存；
- * - 保存 / 编辑 / 删除文章时对应接口会自动同步知识库，此处「重建」用于全量兜底
- *   （如收录历史文章、更换固定嵌入模型后需要重新向量化）。
+ * - 保存 / 编辑 / 删除文章时后端在同一事务内写入索引任务（IndexJob），由后台 worker
+ *   自动同步知识库（不依赖浏览器保持打开）；此处「重建」用于全量兜底与升级旧版集合结构
+ *   （后端读取全部已发布文章原文结构化提取，写入影子集合校验通过后原子切换）。
  *
  * 交互与视觉：对齐 ShareLinkModal（Teleport + Esc / 遮罩关闭、玻璃质感弹窗），
  * 遮罩 z-[80] / 面板 z-[85]，高于 AI 面板（z-60）。
@@ -45,14 +46,11 @@ import {
   testAIModel,
   type AIConfigPayload,
   type AIGroupConfig,
-  type RagArticleInput,
   type RagStatus
 } from '@/api/ai'
-import { getBlogDetail, getBlogIndex } from '@/api/blog'
 import AccountSecurityModal from '@/components/AccountSecurityModal.vue'
 import { useAuthStore } from '@/stores/auth'
 import { emitAuthExpired } from '@/utils/auth-events'
-import { articlePlainText } from '@/utils/article-text'
 
 /** 由父组件控制显隐：<AISettingsModal v-model:open="show" /> */
 const visible = defineModel<boolean>('open', { default: false })
@@ -97,7 +95,6 @@ const rag = ref<RagStatus | null>(null)
 const ragLoading = ref(false)
 const ragMsg = ref('')
 const rebuilding = ref(false)
-const rebuildProgress = ref({ done: 0, total: 0 })
 const rebuildConfirm = ref(false)
 
 /** 账号安全弹窗（左下角「修改密码 / 注销账号」）：mode 决定打开哪个表单 */
@@ -251,41 +248,19 @@ async function save() {
 }
 
 /**
- * 全量重建知识库（仅博主）：
- * 1. 拉取全站文章（含本地发布 / 编辑覆盖的版本，与列表页数据一致）；
- * 2. Markdown 正文剥离标记、富文本正文剥离标签后，交给后端逐个重新分块 + 向量化。
+ * 全量重建知识库（仅博主，无参）：
+ * 后端读取数据库全部已发布文章原文 → 结构化提取 → 向量化 → 写入版本化影子集合 →
+ * 校验通过后原子切换活跃集合指针；任一步失败自动清理新集合，原知识库保持不变。
  */
 async function doRebuild() {
   if (rebuilding.value || !auth.isSuperuser) return
   rebuildConfirm.value = false
   rebuilding.value = true
   ragMsg.value = ''
-  rebuildProgress.value = { done: 0, total: 0 }
   try {
-    const index = await getBlogIndex()
-    rebuildProgress.value.total = index.length
-    const articles: RagArticleInput[] = []
-    for (const item of index) {
-      try {
-        const post = await getBlogDetail(item.slug)
-        // 原始正文优先（Markdown 源码 / 未增强的富文本 HTML），按 format 剥离标记
-        const content = articlePlainText(post.raw ?? post.html, post.format ?? 'markdown')
-        if (content.trim()) {
-          articles.push({
-            slug: item.slug,
-            title: item.title || post.config?.title || item.slug,
-            content
-          })
-        }
-      } catch {
-        // 单篇拉取失败（如不可读的文章）跳过，不中断整体重建
-      }
-      rebuildProgress.value.done++
-    }
-    if (!articles.length) throw new Error('没有可索引的文章')
-    const res = await ragRebuild(articles)
+    const res = await ragRebuild()
     if (!res.indexed && res.failed.length) {
-      // 全部失败：后端原子重建已中止，现有知识库保持原样；展示首个错误便于排查
+      // 全部失败：后端已清理影子集合，现有知识库保持原样；展示首个错误便于排查
       const first = res.failed[0]?.error || '未知原因'
       ragMsg.value = `重建已中止（原知识库未改动）：${res.failed.length} 篇文章处理失败，首个错误：${first}`
     } else {
@@ -545,16 +520,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                       / <span class="text-primary font-medium">{{ rag.chunks }}</span> 个分块
                     </template>
                     <template v-else
-                      >知识库集合尚未建立（保存 / 编辑文章或重建后自动创建）</template
+                      >知识库集合尚未建立（发布文章后由后台队列自动创建，或点击下方重建）</template
                     >
+                  </p>
+                  <p
+                    v-if="rag.milvus_ok && rag.collection"
+                    class="text-secondary mt-0.5 text-[10px]"
+                  >
+                    活跃集合：{{ rag.collection }}
                   </p>
                 </template>
                 <p v-else class="text-secondary">
                   {{ ragLoading ? '正在读取状态…' : '状态不可用' }}
                 </p>
                 <p class="text-secondary mt-1 text-[10px]">
-                  嵌入模型固定为 openai:text-embedding-3-small（全站统一，无需配置）。 保存 /
-                  编辑文章会自动分块并写入知识库，删除文章会移除对应向量；下方重建用于全量兜底。
+                  嵌入模型固定为 openai:text-embedding-3-small（全站统一，无需配置）。 发布 / 编辑 /
+                  删除文章由后端队列自动同步知识库（无需保持页面打开）；下方重建用于全量兜底与升级旧版集合结构。
                 </p>
               </div>
 
@@ -563,20 +544,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                 <template v-if="rebuilding">
                   <p class="text-secondary flex items-center gap-2 text-xs">
                     <Loader2 :size="12" class="animate-spin shrink-0" />
-                    <span
-                      v-if="
-                        rebuildProgress.total > 0 && rebuildProgress.done < rebuildProgress.total
-                      "
-                    >
-                      正在拉取文章：{{ rebuildProgress.done }}/{{ rebuildProgress.total }}…
-                    </span>
-                    <span v-else>正在向量化全部文章，请稍候（可能需几分钟）…</span>
+                    <span>正在从数据库提取并向量化全部已发布文章，请稍候（可能需几分钟）…</span>
                   </p>
                 </template>
                 <template v-else-if="rebuildConfirm">
                   <div class="flex flex-wrap items-center gap-3">
                     <p class="text-xs" style="color: #e5484d">
-                      将重新索引全部文章：全部成功后才替换现有向量，失败会自动中止且原知识库保持不变。确认重建？
+                      将重新索引全部已发布文章：后端从原文结构化提取并写入新集合，校验通过后原子切换；失败会自动清理新集合且原知识库保持不变。确认重建？
                     </p>
                     <div class="flex items-center gap-2">
                       <button

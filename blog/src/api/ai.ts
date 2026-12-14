@@ -7,9 +7,7 @@
  * - /ai/config/        GET 读配置（Key 打码）/ PUT 保存（登录即可，按用户隔离）
  * - /ai/config/test/   模型连通性测试（登录即可）
  * - /ai/summarize/     用用户自己的大模型为文章正文生成摘要（仅博主）
- * - /ai/rag/index/     索引单篇文章（保存 / 编辑文章后调用，仅博主）
- * - /ai/rag/delete/    删除文章向量（删除文章后调用，仅博主）
- * - /ai/rag/rebuild/   全量重建知识库（仅博主）
+ * - /ai/rag/rebuild/   全量重建知识库（仅博主；无参，后端读取数据库全部已发布文章原文）
  * - /ai/rag/status/    知识库状态（仅博主）
  * - /ai/threads/       会话列表 / 详情 / 删除（历史记录；消息由 checkpointer 持久化）
  *
@@ -50,16 +48,12 @@ export interface ChatReply {
 export interface RagStatus {
   milvus_ok: boolean
   collection_exists: boolean
+  /** 当前活跃集合名（影子集合重建后切换为新的版本化集合） */
+  collection?: string
   chunks: number
   articles: number
   slugs: string[]
   detail?: string
-}
-
-export interface RagArticleInput {
-  slug: string
-  title: string
-  content: string
 }
 
 /** 读取自己的 AI 配置（登录用户；Key 打码） */
@@ -109,28 +103,12 @@ export function getRagStatus() {
   return request<RagStatus>({ url: '/ai/rag/status/', method: 'GET', timeout: 20000 })
 }
 
-/** 索引单篇文章（保存 / 编辑文章后调用） */
-export function ragIndexArticle(payload: RagArticleInput) {
-  return request<{ ok: boolean; chunks: number }>({
-    url: '/ai/rag/index/',
-    method: 'POST',
-    data: payload,
-    timeout: 120000
-  })
-}
-
-/** 删除文章的全部向量 */
-export function ragDeleteArticle(slug: string) {
-  return request<{ ok: boolean; removed: number }>({
-    url: '/ai/rag/delete/',
-    method: 'POST',
-    data: { slug },
-    timeout: 60000
-  })
-}
-
-/** 全量重建知识库（原子操作：全部文章嵌入成功后才替换集合，失败不清空现有知识库；嵌入耗时较长） */
-export function ragRebuild(articles: RagArticleInput[]) {
+/**
+ * 全量重建知识库（仅博主；无参，后端读取数据库全部已发布文章原文结构化提取）：
+ * 写入版本化影子集合 → 校验 → 原子切换活跃集合指针；任一步失败自动清理新集合，
+ * 旧知识库保持不变。嵌入耗时较长，放宽请求超时。
+ */
+export function ragRebuild() {
   return request<{
     ok: boolean
     indexed: number
@@ -139,7 +117,6 @@ export function ragRebuild(articles: RagArticleInput[]) {
   }>({
     url: '/ai/rag/rebuild/',
     method: 'POST',
-    data: { articles },
     timeout: 600000
   })
 }

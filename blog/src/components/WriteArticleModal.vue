@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Editor from '@tinymce/tinymce-vue'
 import { ImagePlus, Loader2, Sparkles, X } from 'lucide-vue-next'
-import { ragIndexArticle, summarizeArticle } from '@/api/ai'
+import { summarizeArticle } from '@/api/ai'
 import { createArticle, getCategories, updateArticle, uploadArticleImage } from '@/api/blog'
 import { htmlToPlainText } from '@/utils/article-text'
 import { useAuthStore } from '@/stores/auth'
@@ -160,7 +160,7 @@ function publish() {
   }
 
   submitting.value = true
-  void publishFlow(trimmedTitle, plainText)
+  void publishFlow(trimmedTitle)
 }
 
 /** 存草稿：仅标题必填（正文 / 分类可空），不对外展示、不同步 AI 知识库 */
@@ -219,8 +219,8 @@ function resetForm() {
   summary.value = ''
 }
 
-/** 发布流程：服务端入库 → 同步 AI 知识库（RAG）→ 提示并延时关闭 */
-async function publishFlow(trimmedTitle: string, plainText: string) {
+/** 发布流程：服务端入库（同事务写入索引任务，由后台 worker 同步 AI 知识库）→ 提示并延时关闭 */
+async function publishFlow(trimmedTitle: string) {
   try {
     const input = {
       title: trimmedTitle,
@@ -238,14 +238,7 @@ async function publishFlow(trimmedTitle: string, plainText: string) {
     const articleTitle = article.config?.title || trimmedTitle
     emit('published', { slug: article.slug, title: articleTitle })
     if (!isEdit.value) resetForm()
-    // 同步 AI 知识库（RAG）：失败不阻塞发布结果，提示可稍后在设置中重建
-    let ragNote = '，已同步到 AI 知识库'
-    try {
-      await ragIndexArticle({ slug: article.slug, title: articleTitle, content: plainText })
-    } catch {
-      ragNote = '（AI 知识库同步失败，可稍后在 AI 设置中重建）'
-    }
-    success.value = `《${articleTitle}》发布成功${ragNote}`
+    success.value = `《${articleTitle}》发布成功，AI 知识库将在后台自动同步`
     window.setTimeout(() => {
       visible.value = false
     }, 1500)
@@ -278,9 +271,11 @@ async function publishFlow(trimmedTitle: string, plainText: string) {
           <div>
             <h2 class="text-primary text-lg font-medium">{{ isEdit ? '编辑文章' : '写文章' }}</h2>
             <p class="text-secondary mt-1 text-xs">
-              {{ isEdit
-                ? '保存草稿不会公开；发布后将出现在博客列表与首页「最新文章」中，并自动同步进 AI 知识库'
-                : '发布后将出现在博客列表与首页「最新文章」中，并自动同步进 AI 知识库；存草稿不会公开' }}
+              {{
+                isEdit
+                  ? '保存草稿不会公开；发布后将出现在博客列表与首页「最新文章」中，并自动同步进 AI 知识库'
+                  : '发布后将出现在博客列表与首页「最新文章」中，并自动同步进 AI 知识库；存草稿不会公开'
+              }}
             </p>
           </div>
           <button

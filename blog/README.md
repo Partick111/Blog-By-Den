@@ -130,7 +130,7 @@ blog/
 │   ├── stores/                   # Pinia stores（config / theme / size / center / auth / read-articles / music / share-links / life-records / projects）
 │   ├── styles/                   # globals.css 全局样式、article.css 正文排版、theme.css 主题
 │   ├── types/                    # blog.ts 文章类型、content.ts 站点内容类型（项目 / 生活 / 分享 / 关于）
-│   ├── utils/                    # markdown 渲染、主题注入、认证存储/事件、Tinymce 配置、cn、噪点背景
+│   ├── utils/                    # markdown 渲染、主题注入、认证存储/事件、Tinymce 配置、article-text（纯文本校验/摘要）、cn、噪点背景
 │   └── views/                    # 页面：HomeView / BlogListView / BlogDetailView / BlogEditView / AboutView / ProjectListView / LifeView / ShareView
 └── dist/                         # 构建产物（可重新生成，不参与交接）
 ```
@@ -147,6 +147,7 @@ blog/
 | `src/config/card-styles.json` | 首页卡片宽高、偏移与入场顺序 |
 | `src/utils/markdown.ts` | Markdown 渲染链路：marked 解析 + shiki 代码高亮（含复制按钮）+ KaTeX 公式 + DOMPurify 清洗 + 标题锚点/TOC 收集；另提供 `enhanceHtmlContent` 增强富文本 HTML（编辑保存的文章同样高亮 / 公式 / 锚点） |
 | `src/utils/tinymce.ts` | TinyMCE 自托管初始化配置（`makeTinyMceInit`），写文章弹窗、文章编辑页与关于页编辑共用 |
+| `src/utils/article-text.ts` | 仅保留 `htmlToPlainText`：正文纯文本提取，用于表单非空校验与 AI 摘要输入（RAG 结构化提取已移到后端，不再由前端提交纯文本） |
 | `src/stores/` | 主题、视口、站点配置、登录态、已读记录等状态 |
 | `src/stores/auth.ts` | 登录态（Pinia + localStorage）：真实后端认证、启动时 token 预检与 `/auth/me` 校验（同步 `is_superuser` 博主身份）、401 同步登出 |
 | `src/stores/music.ts` | 全局音乐播放器：歌单来自后端 `GET /api/music/`（音频存 `MEDIA_ROOT/music/`，后端解析 ID3）、博主上传（`POST /api/music/upload/`，后端鉴权）、audio 单例、单曲循环 / 列表循环、进度与错误提示（左下角入口 / 歌单弹窗 / 首页音乐卡共享） |
@@ -167,9 +168,9 @@ blog/
 | --- | --- | --- |
 | 文章列表 | `GET /blogs/?q=关键词` | 游客；关键词由数据库检索（标题 / 摘要 / slug），按日期倒序 |
 | 文章详情 | `GET /blogs/<slug>/` | 游客；返回 `{ slug, config, content, format }`，前端统一渲染（Markdown 走 marked 管线，富文本经 enhanceHtmlContent 增强） |
-| 发布文章 | `POST /blogs/` | 仅博主；slug 由后端按标题生成并自动去重，摘要缺省时由正文生成 |
-| 编辑文章 | `PUT /blogs/<slug>/` | 仅博主；全量提交 title / category / content，slug 不变 |
-| 删除文章 | `DELETE /blogs/<slug>/` | 仅博主；物理删除，并级联清理同 slug 的统计与点赞记录 |
+| 发布文章 | `POST /blogs/` | 仅博主；slug 由后端按标题生成并自动去重，摘要缺省时由正文生成；同一事务内写入 `IndexJob` 索引任务，由后端 worker 异步同步知识库 |
+| 编辑文章 | `PUT /blogs/<slug>/` | 仅博主；全量提交 title / category / content，slug 不变；发布态写入 `IndexJob`（下架产生 `delete` 任务） |
+| 删除文章 | `DELETE /blogs/<slug>/` | 仅博主；物理删除，并级联清理同 slug 的统计与点赞记录；同一事务内写入 `IndexJob` delete 任务（向量由后端队列清理） |
 | 分类列表 | `GET /categories/` | 游客；返回固定分类清单（fullstack / videoclip / ai），发布 / 编辑表单下拉用 |
 
 **站点内容接口（我的项目 / 生活记录 / 分享链接 / 关于页，`src/api/content.ts`）**
@@ -185,9 +186,9 @@ blog/
 
 ### 5.2 文章写入链路（发布 / 编辑 / 删除）
 
-- **发布**：写文章弹窗校验通过后 `POST /blogs/` 入库，成功后刷新列表与首页「最新文章」；前端随即调用 `POST /ai/rag/index/` 把正文纯文本同步进 AI 知识库（失败仅提示，不影响发布结果）。
-- **编辑**：编辑页载入 `GET /blogs/<slug>/` 的原始内容（Markdown 原样、富文本原样进 TinyMCE），保存走 `PUT /blogs/<slug>/`；保存后同样触发知识库索引覆盖。
-- **删除**：详情页博主操作区二次确认后 `DELETE /blogs/<slug>/`；随后前端调用 `POST /ai/rag/delete/` 清理该文章向量（Milvus 不可用时静默跳过）。
+- **发布**：写文章弹窗校验通过后 `POST /blogs/` 入库，成功后刷新列表与首页「最新文章」；后端在同一事务写入 `IndexJob`（草稿不索引，发布态产生 `index` 任务），由后台 `run_index_worker` 读取数据库原文结构化提取并同步 AI 知识库；前端不再调用任何 rag 接口。
+- **编辑**：编辑页载入 `GET /blogs/<slug>/` 的原始内容（Markdown 原样、富文本原样进 TinyMCE），保存走 `PUT /blogs/<slug>/`；后端按规则入队（结果 published → `index`；published→draft 下架 → `delete`），不依赖浏览器保持打开。
+- **删除**：详情页博主操作区二次确认后 `DELETE /blogs/<slug>/`；后端在同一事务写入 `IndexJob` delete 任务，由 worker 异步清理该文章向量（删除后立即对问答隐藏，由检索端按数据库 published 状态过滤孤儿向量兜底）。
 - **权限**：写文章 / 编辑 / 删除入口仅对 `is_superuser` 渲染，最终权限由后端校验（401 / 403 如实提示）。
 
 ### 5.3 后端接入常量清单
@@ -198,7 +199,7 @@ blog/
 | `src/stores/auth.ts` | `AUTH_LOGIN_ENDPOINT` 等 | `'/auth/login/'` 等 | 相对 `API_BASE=/api`；登录/注册 `POST { username, password }` → `{ token, refresh, user }`，`/auth/me/` 受保护、`/auth/logout/` 登出；认证全部走后端，无本地占位分支 |
 | `src/components/AIChatEntry.vue` | — | — | AI 助手面板：WebSocket 流式问答（左上角图标菜单：新建对话 / 历史记录；历史会话可进入继续聊 / 删除 / 返回）、回答来源展示、标题栏「设置」按钮（仅登录可见，打开 AISettingsModal） |
 | `src/composables/useAiChat.ts` | — | — | AI 流式对话 composable：WS 连接与重连（先取一次性 ticket，`?ticket=` 握手；4402 自动重取重连、4401 凭证过期引导重新登录）、token 流式渲染（done 以完整回复覆盖）、会话（thread_id）管理 |
-| `src/api/ai.ts` | — | — | AI 助手接口封装：WS 一次性连接票据（`/ai/ws-ticket/`）、问答（REST 兜底）、模型配置（读 / 存 / 测试）、知识库（索引 / 删除 / 重建 / 状态）、会话历史（列表 / 详情 / 删除），已全部接入真实后端 |
+| `src/api/ai.ts` | — | — | AI 助手接口封装：WS 一次性连接票据（`/ai/ws-ticket/`）、问答（REST 兜底）、模型配置（读 / 存 / 测试）、知识库（全量重建无参 / 状态）、会话历史（列表 / 详情 / 删除），已全部接入真实后端（已移除 `ragIndexArticle` / `ragDeleteArticle`） |
 | `src/config/ai-models.ts` | — | — | 大模型预设清单：厂商 → 接口地址（选择后自动填充）+ 常见模型列表（嵌入模型全站固定，不参与配置） |
 
 认证与 AI 请求统一走 `src/api/client.ts` 的 axios 实例：请求自动携带 `Authorization: Bearer <token>`，响应 401 时清除本地登录态并弹登录窗引导重新登录（事件机制见 `src/utils/auth-events.ts`）。开发期 `/api`、`/media` 请求与 `/ws` WebSocket 均由 `vite.config.ts` 的 `server.proxy` 转发到 `http://127.0.0.1:8080`。
@@ -231,14 +232,15 @@ blog/
 
 ### 5.6 AI 助手：RAG 问答系统（LangChain + LangGraph + Milvus + Channels）
 
-AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式输出 + 对话记忆），入口仍为首页右下角猫咪按钮（需登录）。技术链路的后端实现位于 `blog_terminal/blog/ai_rag.py`（检索）、`ai_graph.py`（问答编排）、`checkpointer.py`（对话记忆持久化）与 `consumers.py`（WebSocket 流式）；**嵌入模型全站固定**（`openai:text-embedding-3-small`，1536 维，服务端 `settings.AI_EMBED_*` 统一维护，用户不可配置），**大模型按用户隔离**（每个登录用户配置自己的 API Key，对话消耗各自额度）：
+AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式输出 + 对话记忆），入口仍为首页右下角猫咪按钮（需登录）。技术链路的后端实现位于 `blog_terminal/blog/article_text.py`（结构化提取）、`indexing.py`（IndexJob 队列编排）、`ai_rag.py`（索引与检索）、`ai_graph.py`（问答编排）、`checkpointer.py`（对话记忆持久化）与 `consumers.py`（WebSocket 流式）；**嵌入模型全站固定**（`openai:text-embedding-3-small`，1536 维，服务端 `settings.AI_EMBED_*` 统一维护，用户不可配置），**大模型按用户隔离**（每个登录用户配置自己的 API Key，对话消耗各自额度）：
 
 | 环节 | 实现 |
 | --- | --- |
-| 向量数据库 | Milvus（Docker standalone），独立数据库 `blogRAG`，集合 `blog_chunks`（字段：slug / title / chunk_index / text / vector，COSINE 相似度 + AUTOINDEX） |
-| 文档分块 | LangChain `RecursiveCharacterTextSplitter`（chunk_size 500 / overlap 80，中文分隔符含换行、句号、问号等） |
-| 混合检索 | BM25（`rank_bm25` + jieba 中文分词，过滤疑问词 / 虚词）与向量检索各取 Top 8，RRF 融合（k=60）后按 slug 去重（每篇最多 2 条）取 Top 4；最高相似度低于阈值（默认 0.35）视为未命中，另对英文 / 数字专名做主题区检查 |
-| 问答编排 | LangGraph 状态图：检索 → 命中则基于博客片段生成回答（来源仅展示回答实际引用的文章）；未命中先表述「博客中没有找到相应内容」，再通过 Bing 网页搜索联网补充（附网页来源） |
+| 向量数据库 | Milvus（Docker standalone），独立数据库 `blogRAG`，版本化集合 `blog_chunks_v<unix_ts>`（活跃集合由 `.rag_active_collection.json` 指针确定，`.rag_embed_meta.json` 记录 `model` + `collection`；字段：`id VARCHAR(255)` 稳定主键 `{slug}:{chunk_index}` / slug / title / chunk_index / text / heading_path / tags / published_at / vector，COSINE + AUTOINDEX，Milvus Lite 用 FLAT） |
+| 结构化提取 | 后端 `blog/article_text.py` 从数据库原文提取 section（HTML 用 lxml：标题栈 / 围栏代码保留缩进 / 表格 / 图片 alt / 列表与引用前缀，丢弃 script/style；Markdown 用 markdown-it-py：保留标题层级 / 围栏代码 / 表格 / `$...$` 与 `$$...$$` 公式原文 / 图片 alt） |
+| 文档分块 | 每个 section（继承 `heading_path`）内用 LangChain `RecursiveCharacterTextSplitter`（chunk_size 500 / overlap 80，中文分隔符含换行、句号、问号等）；嵌入输入拼 `《标题》/小节路径\n原块`，落库 `text` 为原块原文；chunk 带 `heading_path / tags（JSON 字符串） / published_at` |
+| 混合检索 | BM25（`rank_bm25` + jieba 中文分词，过滤疑问词 / 虚词）与向量检索各取 Top 8，RRF 融合（k=60）后按 slug 去重（每篇最多 2 条）取 Top 4；最高相似度低于阈值（默认 0.35）视为未命中，另对英文 / 数字专名做主题区检查；检索结果携带元数据，`ai_graph` 检索后按数据库 `status=published` 过滤孤儿 / 草稿向量 |
+| 问答编排 | LangGraph 状态图：检索 → 命中则基于博客片段生成回答（上下文格式 `[片段i]《标题》/ 小节路径（日期 · 标签）\n正文…`；来源仅展示回答实际引用的文章）；未命中先表述「博客中没有找到相应内容」，再通过 Bing 网页搜索联网补充（附网页来源） |
 | 会话历史 | 全量消息由 checkpointer 按会话持久化（存 MySQL）；生成时将最近 6 条注入上下文（本轮提问自动去重） |
 
 **流式输出与对话记忆（WebSocket）**
@@ -257,24 +259,25 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 | 读取配置 | `GET /ai/config/` | 登录，读取自己的配置（API Key 打码返回） |
 | 保存配置 | `PUT /ai/config/` | 登录即可；**按用户隔离**保存自己的大模型配置，`api_key` 传空或原打码值表示不修改 |
 | 测试连通性 | `POST /ai/config/test/` | 登录即可；`{ model, base_url, api_key }` → `{ ok, detail }`（测试自己的配置；传 `kind: 'embed'` 可测固定嵌入模型） |
-| 索引文章 | `POST /ai/rag/index/` | 仅博主；`{ slug, title, content }`（保存 / 编辑文章后自动调用） |
-| 删除向量 | `POST /ai/rag/delete/` | 仅博主；`{ slug }`（删除文章后自动调用） |
-| 重建知识库 | `POST /ai/rag/rebuild/` | 仅博主；`{ articles: [{ slug, title, content }] }`（清空后全量重索引） |
-| 知识库状态 | `GET /ai/rag/status/` | 登录；Milvus 连接 / 文章数 / 分块数 |
+| 重建知识库 | `POST /ai/rag/rebuild/` | 仅博主；无参（后端读取全部已发布文章原文 → 结构化提取 → 写入版本化影子集合校验 → 原子切换活跃指针；失败清理新集合，旧知识库不变） |
+| 知识库状态 | `GET /ai/rag/status/` | 仅博主；Milvus 连接 / 活跃集合名 `collection` / 文章数 / 分块数 / 已索引 slug |
 | 会话列表 | `GET /ai/threads/` | 登录；`{ threads: [{ id, title, updated_at }] }`（按最近活跃排序，最多 50 条） |
 | 会话详情 | `GET /ai/threads/<id>/` | 登录（校验归属）；会话信息 + 全量消息（从 checkpointer 最新状态回读，含来源） |
 | 删除会话 | `DELETE /ai/threads/<id>/` | 登录（校验归属）；连同 checkpointer 记忆数据一并删除 |
 
 **配置与使用**
 
-1. 启动 Milvus（见第 3 节）与后端；后端依赖新增 langchain / langgraph / langchain-openai / langchain-text-splitters / pymilvus / rank_bm25 / jieba / lxml（已写入 `requirements.txt`）。
+1. 启动 Milvus（见第 3 节）与后端；后端依赖新增 langchain / langgraph / langchain-openai / langchain-text-splitters / pymilvus / rank_bm25 / jieba / lxml / markdown-it-py（已写入 `requirements.txt`）；执行 `python manage.py migrate`（含 `0013_indexjob`）。
 2. 任意登录用户 → 打开 AI 助手面板 → 点标题栏「设置」（关闭按钮左侧）→ 配置**自己的大模型**（选择厂商后接口地址自动生成，也可选「自定义」手动填写；填入 API Key 后可点「测试连通性」验证）。嵌入模型全站固定，无需也不能配置。
-3. 存量文章：博主账号在设置弹窗「知识库」区块点「重建知识库」做一次全量收录（Markdown / 富文本正文自动转为纯文本）。
-4. 此后：发布 / 编辑文章会自动分块并入向量库（同 slug 覆盖旧向量）；删除文章自动清理对应向量；AI 面板提问即走「知识库检索 → 未命中联网搜索」流程，回答逐字流式渲染、下方展示来源（博客文章可点击跳转，网页为新窗口外链）；点击面板左上角图标可新建对话或查看历史记录（历史会话由 checkpointer 持久化，支持进入继续聊与删除）。
+3. 存量文章与旧版集合升级：博主账号在设置弹窗「知识库」区块点「重建知识库」做一次全量收录（无参；后端读取数据库全部已发布文章原文，由 `blog/article_text.py` 结构化提取 → 写入版本化影子集合校验 → 原子切换活跃集合指针，失败自动清理新集合且旧知识库不变；旧 schema 集合经此次重建升级为新结构）。
+4. 启动后台 worker：`python manage.py run_index_worker`（常驻，空队列每 5 秒轮询；或 cron / systemd timer 定时 `python manage.py run_index_worker --once`）。此后发布 / 编辑文章在同一事务写入 `IndexJob`，由 worker 异步同步向量库（同 slug 稳定主键覆盖并清理尾部残留）；下架 / 删除入队 `delete` 任务清理对应向量；AI 面板提问即走「知识库检索 → 未命中联网搜索」流程，回答逐字流式渲染、下方展示来源（博客文章可点击跳转，网页为新窗口外链）；点击面板左上角图标可新建对话或查看历史记录（历史会话由 checkpointer 持久化，支持进入继续聊与删除）。
 
 **说明与约束**
 
 - 嵌入模型全站固定（`openai:text-embedding-3-small`，1536 维，服务端 `settings.AI_EMBED_*`）；如需更换，修改服务端配置并重建知识库（向量空间会变化；acedata 的 ada-002 实测语义区分失效，请勿换回）。
+- **索引同步已后端化**：前端不再调用 `POST /ai/rag/index/`、`POST /ai/rag/delete/`（这两个接口及路由已删除），也不再向重建接口传文章纯文本；`src/utils/article-text.ts` 仅保留 `htmlToPlainText` 用于表单非空校验与 AI 摘要。
+- **后台 worker 必须运行**：`IndexJob` 任务按 `select_for_update(skip_locked=True)` 认领，失败累计 attempts（3 次置 failed），活跃集合仍为旧 schema 时保持 pending 不计次数、等待重建后继续；检索端 `ai_graph` 会按数据库 published 状态过滤孤儿 / 草稿向量。
+- **部署注意**：上线需 `pip install -r requirements.txt`（新增 `markdown-it-py>=3.0`）、执行 `migrate` 并配置 worker（systemd 示例见 `blog_terminal/deploy/blog-index-worker.service.example`）；`.rag_active_collection.json` 为运行时活跃集合指针（已加入 `.gitignore`），与 `.rag_embed_meta.json` 一同由后端原子写入。
 - 所有模型接口走 OpenAI 兼容协议（`langchain-openai` 直连），预设含 DeepSeek / 阿里云百炼 / 智谱 / Kimi / 硅基流动 / OpenAI / 本地 Ollama 与自定义。
 - 联网搜索使用 Bing 网页搜索（免 Key），结果仅在知识库未命中时使用。
 - **配置权限**：所有登录用户都可以在设置弹窗配置自己的大模型（对话消耗各自账号的额度，互不影响）；知识库全量重建仅博主（`is_superuser`）可操作（嵌入额度由站点统一承担）。API Key 仅保存在后端数据库（按用户隔离），前端不回显明文。
@@ -327,7 +330,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 **文章模块**
 
 - 列表页：关键词搜索（后端数据库检索标题 / 摘要 / slug，点击按钮或回车触发），按分类分为全栈、视频剪辑、AI 三块展示，各块篇数实时统计，内容区固定高度内部滚动；已读文章有标记（`stores/read-articles.ts` 持久化已读 slug 列表）；每篇文章行显示浏览量 / 点赞数（后端统计接口，见 5.4 节）。
-- 详情页：Markdown 渲染（代码高亮 + 代码块复制按钮、KaTeX 公式、标题锚点）、目录 TOC 侧栏（移动端底部目录入口）、封面与摘要展示、点赞按钮（计数来自后端，登录后一人一赞；未登录点击弹登录窗，登录成功后自动完成本次点赞）；进入页面浏览量自动 +1，文章卡片最下方展示浏览量 / 点赞数统计行；博主操作区（仅 `is_superuser` 可见）：“编辑本页内容”（进入编辑页）与“删除文章”（二次确认后删除并回列表，同时静默清理 AI 知识库中该文章的向量），游客与普通读者不渲染该区域。
+- 详情页：Markdown 渲染（代码高亮 + 代码块复制按钮、KaTeX 公式、标题锚点）、目录 TOC 侧栏（移动端底部目录入口）、封面与摘要展示、点赞按钮（计数来自后端，登录后一人一赞；未登录点击弹登录窗，登录成功后自动完成本次点赞）；进入页面浏览量自动 +1，文章卡片最下方展示浏览量 / 点赞数统计行；博主操作区（仅 `is_superuser` 可见）：“编辑本页内容”（进入编辑页）与“删除文章”（二次确认后删除并回列表；后端同事务写入 `IndexJob` delete 任务，由后台队列异步清理 AI 知识库中该文章的向量，检索端按数据库 published 状态过滤孤儿），游客与普通读者不渲染该区域。
 - 关于页：正文为服务端单例富文本（`GET /api/about/`，DOMPurify 清洗后渲染）；博主编辑模式使用 TinyMCE（标题 + 正文，经 `PUT /api/about/` 保存到后端数据库并即时生效，正文纯文本非空前端 / 后端双重校验）；「编辑本页内容」入口位于页面内容下方、仅博主（`is_superuser`）可见，与正文以分隔线区隔；加载失败展示错误与重试。
 
 **内容页与音乐**
@@ -341,8 +344,8 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 - “写文章”弹窗：仅博主（`is_superuser`）可见首页写文章入口；TinyMCE 富文本编辑，标题（最多 80 字）、分类下拉（取自后端 `GET /categories/`）、正文必填，三项校验均通过后才可发布；支持 Esc 或点击遮罩关闭，提交过程中禁止关闭；提交时前端拦截非博主，后端再校权限。
 - slug 由后端根据标题生成（`make_slug`：非中文部分转为连字符，纯中文标题退化为 `post-<时间戳>`），与已有文章冲突时自动追加序号（`-2`、`-3`…）。
-- 摘要缺省时由后端从正文纯文本自动截取，发布日期缺省取当天；`POST /api/blogs/` 成功后立即出现在列表页与首页“最新文章”中。发布成功后前端自动同步该文章进 AI 知识库（同 slug 覆盖旧向量，同步失败仅提示、不影响发布结果），提示 1.5 秒后弹窗自动关闭。
-- 文章编辑页 `/blog/:slug/edit`：入口仅博主可见（游客由路由守卫拦截并弹登录窗，登录的非博主显示“无权限”提示）；从 `GET /blogs/<slug>/` 载入原始内容进 TinyMCE（Markdown 文章原样展示，保存时格式不变）；`PUT /blogs/<slug>/` 保存后详情页统一渲染（富文本经 `enhanceHtmlContent` 增强：shiki 高亮 + 复制按钮、KaTeX 公式、标题锚点，与 Markdown 文章渲染样式一致）；保存后自动同步 AI 知识库（同 slug 覆盖旧向量）并返回详情页。
+- 摘要缺省时由后端从正文纯文本自动截取，发布日期缺省取当天；`POST /api/blogs/` 成功后立即出现在列表页与首页“最新文章”中。发布成功后后端在同一事务写入 `IndexJob` 索引任务，由后台 worker 自动同步该文章进 AI 知识库（前端不再调用 rag 接口），提示 1.5 秒后弹窗自动关闭。
+- 文章编辑页 `/blog/:slug/edit`：入口仅博主可见（游客由路由守卫拦截并弹登录窗，登录的非博主显示“无权限”提示）；从 `GET /blogs/<slug>/` 载入原始内容进 TinyMCE（Markdown 文章原样展示，保存时格式不变）；`PUT /blogs/<slug>/` 保存后详情页统一渲染（富文本经 `enhanceHtmlContent` 增强：shiki 高亮 + 复制按钮、KaTeX 公式、标题锚点，与 Markdown 文章渲染样式一致）；保存后后端按规则入队同步 AI 知识库（发布态 `index` / 下架 `delete`，由后台 worker 异步执行；前端不再调用 rag 接口）并返回详情页。
 
 **主题与视觉**
 
@@ -411,7 +414,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 ## 9. 已知限制
 
-- 存量文章需由博主在「AI 设置 → 重建知识库」做一次全量收录（嵌入模型已固定），此后发布 / 编辑 / 删除会自动同步向量库。
+- 存量文章与旧版集合结构需由博主在「AI 设置 → 重建知识库」做一次全量收录 / 升级（嵌入模型已固定）；此后发布 / 编辑 / 下架 / 删除由后端 `IndexJob` 队列同步，需保持 `python manage.py run_index_worker` 常驻或配置定时 `--once` 任务。
 - 项目未配置自动化测试与 CI（前端无单测、后端 `tests.py` 为空），回归依赖手工验证。
 - 生产部署需手工执行构建与 Nginx / ASGI 配置（详见根目录 README 的 FAQ Q8）；音乐上传仅做扩展名与大小校验，建议同时在 Nginx 层限制请求体大小。
 - 通道层默认单进程内存实现（memory），多 worker 部署需切换 redis 通道层（`CHANNEL_LAYER_BACKEND=redis`）。

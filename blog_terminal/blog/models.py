@@ -81,6 +81,62 @@ class Article(models.Model):
         return f"{self.title}（{self.slug}）"
 
 
+class IndexJob(models.Model):
+    """知识库索引任务队列（文章写库与任务入队同事务，后台 worker 异步消费）
+
+    - action：index（按 DB 当前已发布原文重建该文章向量）/ delete（移除该文章全部分块）；
+    - status：pending → running → done / failed，失败未达上限回到 pending 等待重试；
+    - attempts 记录失败次数（达到 MAX_ATTEMPTS 置 failed）；
+    - 同 slug 的旧 pending 任务入队时合并去重（保留最新动作）。
+    """
+
+    ACTION_INDEX = "index"
+    ACTION_DELETE = "delete"
+    ACTION_CHOICES = [
+        (ACTION_INDEX, "索引"),
+        (ACTION_DELETE, "删除"),
+    ]
+
+    STATUS_PENDING = "pending"
+    STATUS_RUNNING = "running"
+    STATUS_DONE = "done"
+    STATUS_FAILED = "failed"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "待处理"),
+        (STATUS_RUNNING, "处理中"),
+        (STATUS_DONE, "已完成"),
+        (STATUS_FAILED, "失败"),
+    ]
+    MAX_ATTEMPTS = 3
+
+    slug = models.CharField("文章标识", max_length=200, db_index=True)
+    action = models.CharField(
+        "动作", max_length=10, choices=ACTION_CHOICES, default=ACTION_INDEX
+    )
+    status = models.CharField(
+        "状态",
+        max_length=10,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+        db_index=True,
+    )
+    attempts = models.PositiveSmallIntegerField("尝试次数", default=0)
+    last_error = models.TextField("最后错误", blank=True, default="")
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    finished_at = models.DateTimeField("完成时间", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "索引任务"
+        verbose_name_plural = "索引任务"
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["status", "created_at"], name="idx_indexjob_status"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.action}:{self.slug}（{self.status}）"
+
+
 class ArticleStats(models.Model):
     """文章浏览量统计（按 slug 唯一；点赞数由 ArticleLike 聚合）"""
 

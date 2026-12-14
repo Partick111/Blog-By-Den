@@ -29,6 +29,8 @@ blog_terminal/milvus.db
 
 # RAG 嵌入元信息（运行时生成，随向量集合变化，不入库）
 blog_terminal/.rag_embed_meta.json
+# RAG 活跃集合指针（影子集合重建完成后原子替换，运行时生成，不入库）
+blog_terminal/.rag_active_collection.json
 
 # 环境变量与密钥
 .env
