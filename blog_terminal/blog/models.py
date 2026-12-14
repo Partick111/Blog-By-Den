@@ -13,6 +13,8 @@ from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import User
 from django.db import models
 
+from .crypto import SecretCryptoError, decrypt_secret, encrypt_secret, is_encrypted
+
 
 class Article(models.Model):
     """博客文章（内容入库，替代早期前端 localStorage 方案）
@@ -102,7 +104,7 @@ class AIConfig(models.Model):
     大模型（LLM）：每个登录用户配置自己的 API Key，对话消耗各自额度；
     嵌入模型：全站固定（settings.AI_EMBED_*，openai:text-embedding-3-small），不在此表配置；
     接口地址（base_url）由前端按所选模型自动生成，也支持手动覆盖；
-    api_key 明文存于本地开发库，读接口（GET）一律打码返回。
+    api_key 加密存储（enc:v1: 前缀的 Fernet 密文），读接口（GET）一律基于明文打码返回。
     """
 
     user = models.OneToOneField(
@@ -116,7 +118,8 @@ class AIConfig(models.Model):
     llm_provider = models.CharField("大模型厂商", max_length=50, blank=True, default="")
     llm_model = models.CharField("大模型名称", max_length=100, blank=True, default="")
     llm_base_url = models.CharField("大模型接口地址", max_length=300, blank=True, default="")
-    llm_api_key = models.CharField("大模型 API Key", max_length=300, blank=True, default="")
+    # 存 enc:v1: 密文：长度上限放大到 1000 以容纳 300 字明文加密后的 Fernet token
+    llm_api_key = models.CharField("大模型 API Key", max_length=1000, blank=True, default="")
     updated_at = models.DateTimeField("更新时间", auto_now=True)
 
     class Meta:
@@ -132,9 +135,33 @@ class AIConfig(models.Model):
         obj, _ = cls.objects.get_or_create(user=user)
         return obj
 
+    def save(self, *args, **kwargs):
+        # 兜底：任何入口写入的非空明文 Key 一律加密后落库（已是密文则跳过）
+        if self.llm_api_key and not is_encrypted(self.llm_api_key):
+            self.llm_api_key = encrypt_secret(self.llm_api_key)
+        super().save(*args, **kwargs)
+
+    @property
+    def llm_api_key_plain(self) -> str:
+        """解密读取 API Key（空值返回 ""；密钥更换 / 密文损坏抛 SecretCryptoError）"""
+        return decrypt_secret(self.llm_api_key)
+
+    def set_llm_api_key(self, plain: str) -> None:
+        """加密写入 API Key（空字符串 / 空白存空串）"""
+        self.llm_api_key = encrypt_secret((plain or "").strip())
+
+    def masked_llm_api_key(self) -> str:
+        """读取接口展示用的打码 Key（基于解密后的明文；解密失败返回固定 "******"，不暴露密文片段）"""
+        if not self.llm_api_key:
+            return ""
+        try:
+            return self.mask_key(self.llm_api_key_plain)
+        except SecretCryptoError:
+            return "******"
+
     @staticmethod
     def mask_key(key: str) -> str:
-        """API Key 打码：保留首尾各 4 位供前端展示；前端原样回传时视为「未修改」"""
+        """明文 API Key 打码：保留首尾各 4 位供前端展示；前端原样回传时视为「未修改」"""
         if not key:
             return ""
         if len(key) <= 10:

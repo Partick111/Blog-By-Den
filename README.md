@@ -97,6 +97,7 @@ blog/                          # 工作区根目录
     │   ├── serializers.py     # 注册校验（3-20 用户名 / ≥6 密码）与用户序列化
     │   ├── exceptions.py      # 统一错误格式 { "detail": "..." }
     │   ├── ws_ticket.py       # WebSocket 一次性连接票据（签发 / 消费，60 秒有效）
+    │   ├── crypto.py          # 用户 API Key 加密存储（Fernet，密文 enc:v1: 前缀）
     │   ├── middleware.py      # WebSocket 一次性 ticket 认证（?ticket=）
     │   ├── routing.py         # WebSocket 路由（ws/ai/chat/）
     │   ├── consumers.py       # AI 对话消费器（start/token/done/error 帧协议）
@@ -132,7 +133,7 @@ python manage.py runserver 127.0.0.1:8080
 
 数据库连接默认 `root:root@127.0.0.1:3306/blog_vue_django`，可用环境变量或 `blog_terminal/.env`（存在时自动加载）覆盖：`MYSQL_DATABASE` / `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_HOST` / `MYSQL_PORT`。
 
-> 本地开发需在 `blog_terminal/.env` 中显式设置 `DJANGO_DEBUG=true`：`DEBUG` 默认已反转为 `False`（安全默认值），未设置时会按生产模式执行启动校验并因缺少必备配置直接报错（模板见 `blog_terminal/.env.example`）。
+> 本地开发需在 `blog_terminal/.env` 中显式设置 `DJANGO_DEBUG=true`：`DEBUG` 默认已反转为 `False`（安全默认值），未设置时会按生产模式执行启动校验并因缺少必备配置直接报错（模板见 `blog_terminal/.env.example`）。本地也需配置 `AI_CONFIG_ENCRYPTION_KEY`（用 `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` 生成），否则无法保存 / 读取用户 API Key；从旧版本升级时需先配好该密钥再执行 `python manage.py migrate`（0012 会把存量明文 Key 加密为密文）。
 
 博主账号由后台开通：`python manage.py createsuperuser`（前端以 `is_superuser` 判定博主身份，控制写文章 / 编辑 / 删除入口）。
 
@@ -187,7 +188,7 @@ npm run preview    # 本地预览构建产物
 | `AI_EMBED_CTX_LENGTH` | `False` | 关闭 LangChain 的 tiktoken token 数组输入（acedata 只接受字符串，见 5.5 踩坑记录） |
 | `AI_LLM_ALLOWED_HOSTS` | 6 家预置厂商域名 | 大模型接口地址白名单（SSRF 防护，命中直接放行，不解析 DNS） |
 | `AI_LLM_ALLOW_PRIVATE_HOSTS` | 跟随 `DEBUG` | 是否允许接口地址指向内网 / 本机（本地 Ollama）；生产默认禁止并强制 HTTPS |
-| `AI_CONFIG_ENCRYPTION_KEY` | 空（生产必填） | 用户 API Key 加密密钥（Fernet；加密读写随安全第 5 项落地，`DEBUG=False` 启动校验要求非空） |
+| `AI_CONFIG_ENCRYPTION_KEY` | 空（生产必填） | 用户 API Key 加密密钥（Fernet，密文以 `enc:v1:` 前缀落库；`DEBUG=False` 启动校验要求非空；本地开发也需配置后才能保存 / 读取 Key） |
 
 ### 5.2 数据模型（11 张表）
 
@@ -196,7 +197,7 @@ npm run preview    # 本地预览构建产物
 | `Article` | 文章正文（唯一数据源） | `slug`（唯一）、`title / summary / content / format / categories / tags / cover / date`；发布 / 编辑 / 删除仅博主；删除为物理删除并级联清理同 slug 的统计与点赞 |
 | `ArticleStats` | 文章浏览量统计 | `slug`（唯一）、`views`；浏览量自增用 `F()` 原子更新防并发丢失 |
 | `ArticleLike` | 点赞记录 | `(user, slug)` 数据库唯一约束保证一人一赞；并发重复请求幂等 |
-| `AIConfig` | 用户大模型配置（一人一条） | `llm_provider / llm_model / llm_base_url / llm_api_key`；Key 明文存本地库，读接口打码返回 |
+| `AIConfig` | 用户大模型配置（一人一条） | `llm_provider / llm_model / llm_base_url / llm_api_key`；Key 加密存储（`enc:v1:` Fernet 密文，字段上限 1000），读接口基于明文打码返回 |
 | `ChatThread` | AI 会话元数据 | `thread_id`（UUID，唯一）、`title`（首条消息截断 30 字）、归属用户 |
 | `ThreadCheckpoint` | LangGraph 检查点 | 二进制序列化状态；`(thread_id, checkpoint_ns, checkpoint_id)` 唯一 |
 | `ThreadWrite` | LangGraph 中间写入 | 与 checkpoint 配套；`(thread_id, ns, checkpoint_id, task_id, idx)` 唯一 |
@@ -248,7 +249,7 @@ npm run preview    # 本地预览构建产物
 | --- | --- | --- |
 | `POST /api/ai/ws-ticket/` | 登录 | 签发 WebSocket 一次性连接票据（60 秒内有效、用后即焚，30 次/分钟）；响应 `{ ticket, expires_in }` |
 | `POST /api/ai/chat/` | 登录 | 同步单轮兜底问答（无记忆）；`{ message }` → `{ reply, sources, used_web }` |
-| `GET / PUT /api/ai/config/` | 登录 | 读 / 存**自己的**大模型配置（按用户隔离；Key 打码返回，提交空值或原打码值视为不修改；接口地址做 SSRF 校验：仅厂商预设域名或公网 HTTPS，见 `blog/url_safety.py`） |
+| `GET / PUT /api/ai/config/` | 登录 | 读 / 存**自己的**大模型配置（按用户隔离；Key 加密存储、打码返回，提交空值或原打码值视为不修改；接口地址做 SSRF 校验：仅厂商预设域名或公网 HTTPS，见 `blog/url_safety.py`） |
 | `POST /api/ai/config/test/` | 登录 | 连通性测试：`{ kind: 'llm' \| 'embed', ... }` → `{ ok, detail }`（embed 测试全站固定嵌入模型；llm 先做 SSRF 校验再外呼，禁止跟随重定向） |
 | `POST /api/ai/rag/index/` | 博主 | `{ slug, title, content }` 索引 / 覆盖单篇（保存 / 编辑文章后自动调用） |
 | `POST /api/ai/rag/delete/` | 博主 | `{ slug }` 删除该文章向量（删除文章后自动调用） |
@@ -348,6 +349,7 @@ LangGraph `astream`（`stream_mode=["messages","updates"]`）：仅转发 genera
 
 - 所有非 2xx 响应统一为 `{ "detail": "可读提示" }`（`blog/exceptions.py` 全局处理，校验 / 鉴权错误拍平）；
 - 状态码约定：`400` 参数 / 配置错误（如未配置大模型）、`401` 未认证或登录过期、`403` 非博主操作知识库、`502` 嵌入 / Milvus / 大模型运行时错误；
+- API Key 加解密：解密失败（如更换 `AI_CONFIG_ENCRYPTION_KEY`）时测试接口返回 `{ ok: false, detail }`、摘要 / 对话 / 流式返回明确中文提示要求重新保存 Key，不阻塞 GET 配置等其他请求；
 - 前端 axios 响应拦截器读取 `detail` 展示；`401` 自动清除登录态并弹登录窗（WebSocket 的 4401 同义处理；4402 票据失效不清登录态，自动重取重连）。
 
 ---
@@ -396,7 +398,7 @@ OpenAI 兼容 SDK 的 `base_url` 只填根地址（如 `https://api.deepseek.com
 
 **Q6：为什么项目里没有 `.env`？**
 
-`.env` 含凭证且已被 `.gitignore` 忽略，仓库只提供模板 `blog_terminal/.env.example`。前端经 Vite 代理访问 127.0.0.1:8080 无需环境变量；后端本地开发需先 `copy .env.example .env` 并显式写 `DJANGO_DEBUG=true`（`DEBUG` 默认 `False`），数据库连接默认走本地 MySQL，AI 嵌入等配置按需在 `blog_terminal/.env` 覆盖（`MYSQL_*` / `MILVUS_*` / `AI_EMBED_*` 等）；前端 `.env` 可设 `VITE_API_BASE_URL` / `VITE_DEV_PROXY_TARGET`。
+`.env` 含凭证且已被 `.gitignore` 忽略，仓库只提供模板 `blog_terminal/.env.example`。前端经 Vite 代理访问 127.0.0.1:8080 无需环境变量；后端本地开发需先 `copy .env.example .env` 并显式写 `DJANGO_DEBUG=true`（`DEBUG` 默认 `False`），配置 `AI_CONFIG_ENCRYPTION_KEY`（用户 API Key 加密密钥，未配置时无法保存 / 读取用户 Key），数据库连接默认走本地 MySQL，AI 嵌入等配置按需在 `blog_terminal/.env` 覆盖（`MYSQL_*` / `MILVUS_*` / `AI_EMBED_*` 等）；前端 `.env` 可设 `VITE_API_BASE_URL` / `VITE_DEV_PROXY_TARGET`。
 
 **Q7：文章内容在哪里改？写文章发布的内容会丢失吗？**
 
@@ -406,7 +408,7 @@ OpenAI 兼容 SDK 的 `base_url` 只填根地址（如 `https://api.deepseek.com
 
 1. 前端 `npm run build` 后用 Nginx 托管 `dist/`，history 路由需 `try_files $uri $uri/ /index.html;`；
 2. 反向代理 `/api` 与 `/ws` 到 ASGI 服务（WS 需保留 `Upgrade` / `Connection` 头）；
-3. 后端 `.env` 保持 `DJANGO_DEBUG=false`（默认值），配置随机长字符串 `DJANGO_SECRET_KEY`（≥32 位且不能以 `django-insecure` 开头）、`AI_CONFIG_ENCRYPTION_KEY` 与 `AI_EMBED_API_KEY`——`DEBUG=False` 启动时会做生产配置校验，缺项直接拒绝启动并给出中文原因；域名相关项 `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` / `DJANGO_SECURE_COOKIES` 仍须按实际域名手工收紧；多进程 ASGI 部署时设 `CHANNEL_LAYER_BACKEND=redis` 并配置 `CHANNEL_REDIS_URL`（需安装 channels-redis）。
+3. 后端 `.env` 保持 `DJANGO_DEBUG=false`（默认值），配置随机长字符串 `DJANGO_SECRET_KEY`（≥32 位且不能以 `django-insecure` 开头）、`AI_CONFIG_ENCRYPTION_KEY` 与 `AI_EMBED_API_KEY`——`DEBUG=False` 启动时会做生产配置校验，缺项直接拒绝启动并给出中文原因；从旧版本升级时先配好 `AI_CONFIG_ENCRYPTION_KEY` 再执行 `python manage.py migrate`（迁移 0012 会把 `ai_config` 存量明文 Key 加密，执行前建议备份该表；更换该密钥后旧密文无法解开，用户需在 AI 设置中重新保存 Key）；域名相关项 `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` / `DJANGO_SECURE_COOKIES` 仍须按实际域名手工收紧；多进程 ASGI 部署时设 `CHANNEL_LAYER_BACKEND=redis` 并配置 `CHANNEL_REDIS_URL`（需安装 channels-redis）。
 
 ---
 

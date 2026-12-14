@@ -29,6 +29,7 @@ from . import ai_graph, ai_rag
 from .ai_graph import make_llm, run_qa
 from .assets import remove_blog_folder, settle_blog_html, settle_blog_url
 from .captcha import issue_captcha, verify_captcha
+from .crypto import SecretCryptoError
 from .models import (
     AIConfig,
     Article,
@@ -558,8 +559,8 @@ class ArticlePublishView(APIView):
 class AIConfigView(APIView):
     """GET/PUT /api/ai/config/ AI 助手大模型配置（按用户隔离）
 
-    GET：登录用户读取自己的配置（api_key 打码返回）；
-    PUT：登录用户保存自己的配置；提交空值 / 原样回传的打码值表示「Key 保持不变」。
+    GET：登录用户读取自己的配置（api_key 基于明文打码返回，解密失败返回固定 ******）；
+    PUT：登录用户保存自己的配置（api_key 加密后落库）；提交空值 / 原样回传的打码值表示「Key 保持不变」。
     说明：嵌入模型全站固定（settings.AI_EMBED_*），不在此接口配置。
     """
 
@@ -571,7 +572,7 @@ class AIConfigView(APIView):
             "provider": cfg.llm_provider,
             "model": cfg.llm_model,
             "base_url": cfg.llm_base_url,
-            "api_key": AIConfig.mask_key(cfg.llm_api_key),
+            "api_key": cfg.masked_llm_api_key(),
             "configured": bool(cfg.llm_model and cfg.llm_base_url and cfg.llm_api_key),
         }
 
@@ -601,9 +602,21 @@ class AIConfigView(APIView):
             cfg.llm_base_url = base_url
             key_in = str(group.get("api_key") or "").strip()
             # 空值 / 原样回传的打码值 → 视为未修改，保留原 Key
-            if key_in and key_in != AIConfig.mask_key(cfg.llm_api_key):
-                cfg.llm_api_key = key_in[:300]
-        cfg.save()
+            if key_in and key_in != cfg.masked_llm_api_key():
+                try:
+                    cfg.set_llm_api_key(key_in[:300])
+                except SecretCryptoError as e:
+                    return Response(
+                        {"detail": f"API Key 保存失败：{e}"},
+                        status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    )
+        try:
+            cfg.save()
+        except SecretCryptoError as e:
+            return Response(
+                {"detail": f"API Key 保存失败：{e}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
         return Response(self._payload(cfg))
 
 
@@ -637,7 +650,13 @@ class AIConfigTestView(APIView):
         model = str(request.data.get("model") or "").strip()[:100]
         base_url = str(request.data.get("base_url") or "").strip()[:300]
         key_in = str(request.data.get("api_key") or "").strip()
-        api_key = cfg.llm_api_key if (not key_in or key_in == AIConfig.mask_key(cfg.llm_api_key)) else key_in
+        if key_in and key_in != cfg.masked_llm_api_key():
+            api_key = key_in
+        else:
+            try:
+                api_key = cfg.llm_api_key_plain
+            except SecretCryptoError as e:
+                return Response({"ok": False, "detail": str(e)})
         if not model or not base_url or not api_key:
             return Response({"ok": False, "detail": "模型 / 接口地址 / API Key 未填写完整"})
 
@@ -684,6 +703,10 @@ class AISummarizeView(APIView):
                 {"detail": "请先在 AI 设置中配置大模型（模型 / 接口地址 / API Key）"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        try:
+            api_key = cfg.llm_api_key_plain
+        except SecretCryptoError as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
         prompt = (
             "请为以下文章写一段中文摘要：不超过 80 字，概括核心内容，"
@@ -691,7 +714,7 @@ class AISummarizeView(APIView):
             f"文章内容：\n{content[: self.MAX_INPUT]}"
         )
         try:
-            llm = make_llm(cfg.llm_base_url, cfg.llm_model, cfg.llm_api_key, timeout=45)
+            llm = make_llm(cfg.llm_base_url, cfg.llm_model, api_key, timeout=45)
             reply = llm.invoke(prompt)
             summary = str(reply.content or "").strip()
         except Exception as e:  # noqa: BLE001

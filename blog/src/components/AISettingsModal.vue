@@ -13,7 +13,8 @@
  * - 嵌入模型全站固定（openai:text-embedding-3-small），用户不可配置；
  * - 接口地址由后端统一做 SSRF 安全校验（保存 / 测试 / 调用均检查）：仅允许厂商预设域名或公网 HTTPS 地址；
  *   本地开发默认放开内网 / 本机地址（如 http://localhost:11434/v1 的 Ollama），生产默认禁止；
- * - API Key 留空表示不修改（后端保留已保存的 Key；已配置时 placeholder 展示打码值）；
+ * - API Key 由后端加密存储（Fernet，密文 enc:v1: 前缀），仅用于本站服务器代你调用所选大模型；
+ *   留空表示不修改（后端保留已保存的 Key；已配置时 placeholder 展示打码值）；
  * - 保存调用 PUT /api/ai/config/（登录即可，按用户隔离）；测试连通性可先测后存；
  * - 保存 / 编辑 / 删除文章时对应接口会自动同步知识库，此处「重建」用于全量兜底
  *   （如收录历史文章、更换固定嵌入模型后需要重新向量化）。
@@ -405,7 +406,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                 </span>
               </header>
               <p class="text-secondary mt-1 text-[10px] leading-relaxed">
-                每个用户各存一份自己的配置，对话消耗你本人的 API Key 额度，与其他用户互不影响。
+                每个用户各存一份自己的配置，对话消耗你本人的 API Key 额度，与其他用户互不影响。<br />
+                API Key 将加密存储，仅用于本站服务器代你调用所选大模型。<br />
+                当前对话由本站服务器转发至你配置的厂商，请勿填写其他用途的密钥。<br />
                 接口地址仅允许厂商预设域名或公网 HTTPS 地址（本地开发可放开内网 / 本机地址）。
               </p>
 

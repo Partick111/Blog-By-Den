@@ -37,6 +37,7 @@ from lxml import html as lxml_html
 
 from . import ai_rag
 from .checkpointer import get_checkpointer
+from .crypto import SecretCryptoError
 from .models import AIConfig, ChatThread
 from .url_safety import validate_llm_base_url
 
@@ -355,6 +356,14 @@ def _thread_config(thread_id) -> dict:
     return {"configurable": {"thread_id": str(thread_id)}}
 
 
+def _decrypt_api_key(cfg: AIConfig) -> str:
+    """解密用户 API Key；失败时转成配置错误（返回明确提示，不阻塞其他请求）"""
+    try:
+        return cfg.llm_api_key_plain
+    except SecretCryptoError as e:
+        raise ai_rag.RAGConfigError(str(e)) from e
+
+
 def run_qa(question: str, user=None, thread_id=None) -> dict:
     """同步执行问答（REST /ai/chat/ 兜底路径），返回 {reply, sources, used_web}
 
@@ -363,7 +372,7 @@ def run_qa(question: str, user=None, thread_id=None) -> dict:
     大模型配置按调用用户（user）隔离：每个登录用户使用自己的 API Key。
     """
     cfg = AIConfig.load(user)
-    llm = make_llm(cfg.llm_base_url, cfg.llm_model, cfg.llm_api_key)
+    llm = make_llm(cfg.llm_base_url, cfg.llm_model, _decrypt_api_key(cfg))
     app = build_graph(llm, checkpointer=get_checkpointer() if thread_id else None)
     config = _thread_config(thread_id) if thread_id else None
     state = app.invoke({"messages": [HumanMessage(content=(question or "").strip())]}, config)
@@ -382,7 +391,7 @@ async def astream_qa(question: str, user, thread_id):
     同一 thread_id 的下一轮自动携带历史上下文（对话记忆）。
     """
     cfg = await sync_to_async(AIConfig.load)(user)
-    llm = make_llm(cfg.llm_base_url, cfg.llm_model, cfg.llm_api_key)
+    llm = make_llm(cfg.llm_base_url, cfg.llm_model, _decrypt_api_key(cfg))
     app = build_graph(llm, checkpointer=get_checkpointer())
     async for mode, chunk in app.astream(
         {"messages": [HumanMessage(content=(question or "").strip())]},
