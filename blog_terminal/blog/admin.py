@@ -7,6 +7,7 @@ from .models import (
     ArtCover,
     LifeRecord,
     Project,
+    SecurityProfile,
     ShareLink,
 )
 
@@ -76,3 +77,16 @@ class ArtCoverAdmin(admin.ModelAdmin):
     def has_add_permission(self, request):
         # 单例：已有记录时隐藏新增入口
         return not ArtCover.objects.exists()
+
+
+@admin.register(SecurityProfile)
+class SecurityProfileAdmin(admin.ModelAdmin):
+    """账号密保（只读：密保由用户注册时设置，后台不展示答案哈希）"""
+
+    list_display = ("user", "question", "updated_at")
+    search_fields = ("user__username", "question")
+    readonly_fields = ("user", "question", "answer_hash", "updated_at")
+
+    def has_add_permission(self, request):
+        # 密保随注册写入，后台不手工新增
+        return False

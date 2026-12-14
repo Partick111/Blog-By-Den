@@ -245,6 +245,13 @@ REST_FRAMEWORK = {
         "ai-config-test": "10/min",
         # 文章摘要生成：每次会真实请求外部大模型（仅博主可用）
         "ai-summarize": "10/min",
+        # ===== 认证相关（未登录按 IP 限速，防暴力尝试 / 验证码刷图）=====
+        "auth-captcha": "60/min",
+        "auth-login": "20/min",
+        "auth-register": "10/min",
+        "auth-recover": "10/min",
+        "auth-password": "10/min",
+        "auth-delete": "5/min",
     },
     # 统一错误格式为 { "detail": "..." }（见 blog/exceptions.py）
     "EXCEPTION_HANDLER": "blog.exceptions.api_exception_handler",
@@ -316,3 +323,24 @@ AI_EMBED_FALLBACK_BASE_URL = env("AI_EMBED_FALLBACK_BASE_URL", default="")
 AI_EMBED_FALLBACK_DIMENSIONS = env.int("AI_EMBED_FALLBACK_DIMENSIONS", default=0)
 # 提供商失败后的冷却秒数：冷却期内不再尝试该提供商，避免每次请求都等满超时
 AI_EMBED_COOLDOWN_SECONDS = env.int("AI_EMBED_COOLDOWN_SECONDS", default=60)
+
+# ===== 大模型接口地址安全校验（SSRF 防护，实现见 blog/url_safety.py） =====
+# 厂商域名白名单：命中的地址直接放行（默认填前端预置的 6 家厂商域名，可用环境变量逗号分隔覆盖）
+AI_LLM_ALLOWED_HOSTS = [
+    h.strip().lower()
+    for h in env.list(
+        "AI_LLM_ALLOWED_HOSTS",
+        default=[
+            "api.deepseek.com",
+            "dashscope.aliyuncs.com",
+            "open.bigmodel.cn",
+            "api.moonshot.cn",
+            "api.siliconflow.cn",
+            "api.openai.com",
+        ],
+    )
+    if h.strip()
+]
+# 是否允许接口地址指向私有 / 本机地址（本地 Ollama、局域网自建服务）：
+# 默认跟随 DEBUG——开发环境（DEBUG=True）默认允许；生产（DEBUG=False）默认禁止，并强制接口地址使用 HTTPS
+AI_LLM_ALLOW_PRIVATE_HOSTS = env.bool("AI_LLM_ALLOW_PRIVATE_HOSTS", default=DEBUG)

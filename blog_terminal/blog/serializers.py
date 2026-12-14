@@ -13,6 +13,10 @@ from .models import AboutContent, Article, LifeRecord, Project, ShareLink
 USERNAME_MIN = 3
 USERNAME_MAX = 20
 PASSWORD_MIN = 6
+# 密保（注册时必填，忘记密码时凭答案找回）
+SECURITY_QUESTION_MAX = 100
+SECURITY_ANSWER_MIN = 2
+SECURITY_ANSWER_MAX = 60
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -28,7 +32,7 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class RegisterSerializer(serializers.Serializer):
-    """注册入参校验：用户名 3-20 字符、唯一；密码 ≥6 位"""
+    """注册入参校验：用户名 3-20 字符、唯一；密码 ≥6 位；密保问题 + 答案必填"""
 
     username = serializers.CharField(
         min_length=USERNAME_MIN,
@@ -50,12 +54,84 @@ class RegisterSerializer(serializers.Serializer):
             "min_length": f"密码至少 {PASSWORD_MIN} 位",
         },
     )
+    security_question = serializers.CharField(
+        max_length=SECURITY_QUESTION_MAX,
+        trim_whitespace=True,
+        error_messages={
+            "blank": "请选择密保问题",
+            "required": "请选择密保问题",
+            "max_length": f"密保问题不能超过 {SECURITY_QUESTION_MAX} 个字符",
+        },
+    )
+    security_answer = serializers.CharField(
+        min_length=SECURITY_ANSWER_MIN,
+        max_length=SECURITY_ANSWER_MAX,
+        trim_whitespace=True,
+        write_only=True,
+        error_messages={
+            "blank": "请输入密保答案",
+            "required": "请输入密保答案",
+            "min_length": f"密保答案需为 {SECURITY_ANSWER_MIN}-{SECURITY_ANSWER_MAX} 个字符",
+            "max_length": f"密保答案需为 {SECURITY_ANSWER_MIN}-{SECURITY_ANSWER_MAX} 个字符",
+        },
+    )
 
     def validate_username(self, value: str) -> str:
         # 大小写不敏感查重，避免 Admin / Abc 被视为两个账号
         if User.objects.filter(username__iexact=value).exists():
             raise serializers.ValidationError("该用户名已被注册")
         return value
+
+
+class ResetPasswordSerializer(serializers.Serializer):
+    """忘记密码入参：用户名 + 密保答案 + 新密码"""
+
+    username = serializers.CharField(
+        max_length=USERNAME_MAX,
+        trim_whitespace=True,
+        error_messages={"blank": "请输入用户名", "required": "请输入用户名"},
+    )
+    security_answer = serializers.CharField(
+        max_length=SECURITY_ANSWER_MAX,
+        trim_whitespace=True,
+        error_messages={"blank": "请输入密保答案", "required": "请输入密保答案"},
+    )
+    new_password = serializers.CharField(
+        min_length=PASSWORD_MIN,
+        max_length=128,
+        write_only=True,
+        error_messages={
+            "blank": "请输入新密码",
+            "required": "请输入新密码",
+            "min_length": f"密码至少 {PASSWORD_MIN} 位",
+        },
+    )
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    """修改密码入参：当前密码 + 新密码（登录后可用）"""
+
+    old_password = serializers.CharField(
+        error_messages={"blank": "请输入当前密码", "required": "请输入当前密码"},
+    )
+    new_password = serializers.CharField(
+        min_length=PASSWORD_MIN,
+        max_length=128,
+        write_only=True,
+        error_messages={
+            "blank": "请输入新密码",
+            "required": "请输入新密码",
+            "min_length": f"密码至少 {PASSWORD_MIN} 位",
+        },
+    )
+
+
+class DeleteAccountSerializer(serializers.Serializer):
+    """注销账号入参：密码二次确认"""
+
+    password = serializers.CharField(
+        error_messages={"blank": "请输入密码以确认注销", "required": "请输入密码以确认注销"},
+    )
 
 
 # ==================== 文章（列表 / 详情 / 写入） ====================

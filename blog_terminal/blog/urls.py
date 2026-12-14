@@ -23,6 +23,20 @@ urlpatterns = [
     path("auth/login/", views.LoginView.as_view(), name="auth-login"),
     path("auth/me/", views.MeView.as_view(), name="auth-me"),
     path("auth/logout/", views.LogoutView.as_view(), name="auth-logout"),
+    # 认证扩展：动态验证码 / 密保找回 / 修改密码 / 注销账号
+    path("auth/captcha/", views.CaptchaView.as_view(), name="auth-captcha"),
+    path(
+        "auth/security-question/",
+        views.SecurityQuestionView.as_view(),
+        name="auth-security-question",
+    ),
+    path("auth/reset-password/", views.ResetPasswordView.as_view(), name="auth-reset-password"),
+    path("auth/password/", views.ChangePasswordView.as_view(), name="auth-change-password"),
+    path(
+        "auth/delete-account/",
+        views.DeleteAccountView.as_view(),
+        name="auth-delete-account",
+    ),
     # 文章（内容入库：列表 / 检索 / 详情 / 发布 / 编辑 / 删除）——upload / publish 必须在 <slug> 之前匹配
     path("blogs/", views.ArticleListCreateView.as_view(), name="article-list"),
     path("blogs/upload/", BlogImageUploadView.as_view(), name="blog-image-upload"),

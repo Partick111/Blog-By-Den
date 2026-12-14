@@ -28,17 +28,31 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from . import ai_graph, ai_rag
 from .ai_graph import make_llm, run_qa
 from .assets import remove_blog_folder, settle_blog_html, settle_blog_url
-from .models import AIConfig, Article, ArticleLike, ArticleStats, ChatThread
+from .captcha import issue_captcha, verify_captcha
+from .models import (
+    AIConfig,
+    Article,
+    ArticleLike,
+    ArticleStats,
+    ChatThread,
+    SecurityProfile,
+    ThreadCheckpoint,
+    ThreadWrite,
+)
 from .permissions import require_superuser
 from .serializers import (
     ArticleDetailSerializer,
     ArticleListSerializer,
     ArticleWriteSerializer,
+    ChangePasswordSerializer,
+    DeleteAccountSerializer,
     RegisterSerializer,
+    ResetPasswordSerializer,
     UserSerializer,
     make_slug,
     make_summary,
 )
+from .url_safety import validate_llm_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -54,22 +68,58 @@ def auth_payload(user: User) -> dict:
 
 
 class RegisterView(APIView):
-    """POST /api/auth/register/ 注册（仅普通读者账号，博主由后台开通）"""
+    """POST /api/auth/register/ 注册（仅普通读者账号，博主由后台开通）
+
+    入参：{ username, password, security_question, security_answer }
+    密保用于忘记密码时自助重置，答案仅存哈希（不存明文）。
+    """
+
+    throttle_scope = "auth-register"
 
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
         user = User.objects.create_user(
-            username=serializer.validated_data["username"],
-            password=serializer.validated_data["password"],
+            username=data["username"],
+            password=data["password"],
         )
+        SecurityProfile.set_for_user(user, data["security_question"], data["security_answer"])
         return Response(auth_payload(user), status=status.HTTP_201_CREATED)
 
 
+class CaptchaView(APIView):
+    """GET /api/auth/captcha/ 动态验证码（登录前获取）
+
+    响应：{ id, image, expires_in }——image 为 PNG data URL，答案存服务端（一次性）。
+    """
+
+    throttle_scope = "auth-captcha"
+
+    def get(self, request):
+        return Response(issue_captcha())
+
+
 class LoginView(APIView):
-    """POST /api/auth/login/ 登录（用户名大小写不敏感）"""
+    """POST /api/auth/login/ 登录（用户名大小写不敏感）
+
+    入参：{ username, password, captcha_id, captcha_text }
+    验证码先行校验（一次性失效），失败不消耗账号密码尝试次数。
+    """
+
+    throttle_scope = "auth-login"
 
     def post(self, request):
+        captcha_id = str(request.data.get("captcha_id", "")).strip()
+        captcha_text = str(request.data.get("captcha_text", "")).strip()
+        if not captcha_id or not captcha_text:
+            return Response({"detail": "请输入验证码"}, status=status.HTTP_400_BAD_REQUEST)
+        if not verify_captcha(captcha_id, captcha_text):
+            return Response(
+                {"detail": "验证码错误或已过期，请重新输入"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         username = str(request.data.get("username", "")).strip()
         password = str(request.data.get("password", ""))
         if not username or not password:
@@ -81,6 +131,125 @@ class LoginView(APIView):
         if user is None:
             return Response({"detail": "用户名或密码错误"}, status=status.HTTP_400_BAD_REQUEST)
         return Response(auth_payload(user))
+
+
+class SecurityQuestionView(APIView):
+    """GET /api/auth/security-question/?username= 查询密保问题（忘记密码第一步）
+
+    响应：{ username, question }；未设置密保的老账号返回 400，提示联系博主。
+    """
+
+    throttle_scope = "auth-recover"
+
+    def get(self, request):
+        username = str(request.query_params.get("username", "")).strip()
+        if not username:
+            return Response({"detail": "请输入用户名"}, status=status.HTTP_400_BAD_REQUEST)
+        user = User.objects.filter(username__iexact=username).first()
+        if user is None:
+            return Response({"detail": "用户名不存在"}, status=status.HTTP_404_NOT_FOUND)
+        profile = SecurityProfile.objects.filter(user=user).first()
+        if profile is None:
+            return Response(
+                {"detail": "该账号未设置密保问题，无法自助找回，请联系博主重置密码"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response({"username": user.username, "question": profile.question})
+
+
+class ResetPasswordView(APIView):
+    """POST /api/auth/reset-password/ 忘记密码（用户名 + 密保答案验证后重置）
+
+    入参：{ username, security_answer, new_password }
+    """
+
+    throttle_scope = "auth-recover"
+
+    def post(self, request):
+        serializer = ResetPasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        user = User.objects.filter(username__iexact=data["username"]).first()
+        if user is None:
+            return Response({"detail": "用户名不存在"}, status=status.HTTP_400_BAD_REQUEST)
+        profile = SecurityProfile.objects.filter(user=user).first()
+        if profile is None:
+            return Response(
+                {"detail": "该账号未设置密保问题，无法自助找回，请联系博主重置密码"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not profile.check_answer(data["security_answer"]):
+            return Response({"detail": "密保答案不正确"}, status=status.HTTP_400_BAD_REQUEST)
+
+        user.set_password(data["new_password"])
+        user.save(update_fields=["password"])
+        return Response({"detail": "密码已重置，请使用新密码登录"})
+
+
+class ChangePasswordView(APIView):
+    """POST /api/auth/password/ 修改密码（登录后可用）
+
+    入参：{ old_password, new_password }；修改成功后前端应重新登录。
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "auth-password"
+
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        if not request.user.check_password(data["old_password"]):
+            return Response({"detail": "当前密码不正确"}, status=status.HTTP_400_BAD_REQUEST)
+        if data["old_password"] == data["new_password"]:
+            return Response(
+                {"detail": "新密码不能与当前密码相同"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        request.user.set_password(data["new_password"])
+        request.user.save(update_fields=["password"])
+        return Response({"detail": "密码已修改，请使用新密码重新登录"})
+
+
+class DeleteAccountView(APIView):
+    """POST /api/auth/delete-account/ 注销账号（密码二次确认，不可恢复）
+
+    入参：{ password }
+    数据影响：AI 配置 / 对话记录 / 点赞 / 密保随账号级联删除；已发布文章保留（作者置空）。
+    博主（is_superuser）不支持自助注销，需到后台操作。
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "auth-delete"
+
+    def post(self, request):
+        serializer = DeleteAccountSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        if request.user.is_superuser:
+            return Response(
+                {"detail": "博主账号不支持自助注销，请到后台操作"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not request.user.check_password(serializer.validated_data["password"]):
+            return Response({"detail": "密码不正确"}, status=status.HTTP_400_BAD_REQUEST)
+
+        # 对话记忆（checkpointer）按 thread_id 独立存储，不随用户级联删除，需先行清理
+        thread_ids = [
+            str(tid)
+            for tid in ChatThread.objects.filter(user=request.user).values_list(
+                "thread_id", flat=True
+            )
+        ]
+        if thread_ids:
+            ThreadCheckpoint.objects.filter(thread_id__in=thread_ids).delete()
+            ThreadWrite.objects.filter(thread_id__in=thread_ids).delete()
+
+        username = request.user.username
+        request.user.delete()
+        return Response({"detail": f"账号 {username} 已注销"})
 
 
 class MeView(APIView):
@@ -404,11 +573,11 @@ class AIConfigView(APIView):
                     {"detail": "大模型配置格式错误"}, status=status.HTTP_400_BAD_REQUEST
                 )
             base_url = str(group.get("base_url") or "").strip()[:300]
-            if base_url and not base_url.startswith(("http://", "https://")):
-                return Response(
-                    {"detail": "大模型接口地址需以 http:// 或 https:// 开头"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+            # 允许清空 base_url；非空时统一做 SSRF 安全校验（见 url_safety.py）
+            if base_url:
+                url_err = validate_llm_base_url(base_url)
+                if url_err:
+                    return Response({"detail": url_err}, status=status.HTTP_400_BAD_REQUEST)
             cfg.llm_provider = str(group.get("provider") or "").strip()[:50]
             cfg.llm_model = str(group.get("model") or "").strip()[:100]
             cfg.llm_base_url = base_url
@@ -453,6 +622,11 @@ class AIConfigTestView(APIView):
         api_key = cfg.llm_api_key if (not key_in or key_in == AIConfig.mask_key(cfg.llm_api_key)) else key_in
         if not model or not base_url or not api_key:
             return Response({"ok": False, "detail": "模型 / 接口地址 / API Key 未填写完整"})
+
+        # SSRF 防护：此入口无需先保存即可触发服务器外呼，必须先校验地址再请求（见 url_safety.py）
+        url_err = validate_llm_base_url(base_url)
+        if url_err:
+            return Response({"ok": False, "detail": url_err}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             llm = make_llm(base_url, model, api_key, timeout=20)
@@ -592,11 +766,17 @@ class AIRagRebuildView(APIView):
 
 
 class AIRagStatusView(APIView):
-    """GET /api/ai/rag/status/ 知识库状态（登录用户可读，设置弹窗展示）"""
+    """GET /api/ai/rag/status/ 知识库状态（仅博主；设置弹窗知识库区块展示）
+
+    普通用户不展示知识库，避免暴露 Milvus 连接失败等内部技术细节。
+    """
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        denied = require_superuser(request)
+        if denied:
+            return denied
         return Response(ai_rag.get_status())
 
 

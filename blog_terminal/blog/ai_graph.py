@@ -19,6 +19,7 @@ import re
 import uuid
 from typing import Annotated, TypedDict
 
+import httpx
 import requests
 from asgiref.sync import sync_to_async
 from django.conf import settings
@@ -37,6 +38,7 @@ from lxml import html as lxml_html
 from . import ai_rag
 from .checkpointer import get_checkpointer
 from .models import AIConfig, ChatThread
+from .url_safety import validate_llm_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -88,11 +90,18 @@ class QAState(TypedDict, total=False):
 
 
 def make_llm(base_url: str, model: str, api_key: str, timeout: int = 60) -> ChatOpenAI:
-    """构建 OpenAI 兼容对话模型客户端（供问答图与设置页连通性测试复用）"""
+    """构建 OpenAI 兼容对话模型客户端（供问答图与设置页连通性测试复用）
+
+    构造前统一做接口地址安全校验（SSRF 防护，见 url_safety.py），
+    并禁止跟随 HTTP 重定向（防 302 跳转绕回内网地址）。
+    """
     if not model or not base_url or not api_key:
         raise ai_rag.RAGConfigError(
             "你还没有配置大模型（模型 / 接口地址 / API Key），请点 AI 助手弹窗右上角的「设置」按钮填写"
         )
+    url_err = validate_llm_base_url(base_url)
+    if url_err:
+        raise ai_rag.RAGConfigError(url_err)
     try:
         return ChatOpenAI(
             model=model,
@@ -101,6 +110,8 @@ def make_llm(base_url: str, model: str, api_key: str, timeout: int = 60) -> Chat
             temperature=0.3,
             timeout=timeout,
             max_retries=1,
+            # 禁止跟随 HTTP 重定向：防 302 跳转回内网绕过地址校验
+            http_client=httpx.Client(follow_redirects=False, timeout=timeout),
         )
     except Exception as e:  # noqa: BLE001
         raise ai_rag.RAGError(f"大模型初始化失败：{e}") from e

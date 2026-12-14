@@ -9,6 +9,7 @@
 
 import uuid
 
+from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import User
 from django.db import models
 
@@ -366,3 +367,51 @@ class ArtCover(models.Model):
         """读取单例（不存在时创建空记录）"""
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
+
+
+class SecurityProfile(models.Model):
+    """账号密保（注册时设置，忘记密码时凭密保答案自助重置）
+
+    - question：密保问题（前端提供预设问题，按自由文本存储，便于后台调整清单）；
+    - answer_hash：密保答案加盐哈希（make_password），不存明文；
+    - 比对前统一归一化（去首尾空白 + 转小写），避免大小写 / 空格差异导致找回失败；
+    - 老账号无密保记录：忘记密码接口提示联系博主重置。
+    """
+
+    user = models.OneToOneField(
+        User,
+        on_delete=models.CASCADE,
+        related_name="security_profile",
+        verbose_name="用户",
+    )
+    question = models.CharField("密保问题", max_length=100)
+    answer_hash = models.CharField("密保答案（哈希）", max_length=128)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        verbose_name = "账号密保"
+        verbose_name_plural = verbose_name
+
+    def __str__(self) -> str:
+        return f"{self.user.username}（{self.question}）"
+
+    @staticmethod
+    def normalize_answer(answer: str) -> str:
+        """答案归一化：去首尾空白 + 小写（注册与校验共用同一规则）"""
+        return (answer or "").strip().lower()
+
+    @classmethod
+    def hash_answer(cls, answer: str) -> str:
+        return make_password(cls.normalize_answer(answer))
+
+    @classmethod
+    def set_for_user(cls, user, question: str, answer: str) -> "SecurityProfile":
+        """写入 / 更新密保（注册时创建；后台重置时可复用）"""
+        obj, _ = cls.objects.update_or_create(
+            user=user,
+            defaults={"question": question, "answer_hash": cls.hash_answer(answer)},
+        )
+        return obj
+
+    def check_answer(self, answer: str) -> bool:
+        return check_password(self.normalize_answer(answer), self.answer_hash)

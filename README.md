@@ -181,6 +181,8 @@ npm run preview    # 本地预览构建产物
 | `AI_EMBED_MODEL` | `openai:text-embedding-3-small` | **全站固定**，用户不可配置（见 5.5 注意事项） |
 | `AI_EMBED_API_KEY` / `AI_EMBED_BASE_URL` | acedata 代理 | base_url 只填根地址 `https://api.acedata.cloud/openai` |
 | `AI_EMBED_CTX_LENGTH` | `False` | 关闭 LangChain 的 tiktoken token 数组输入（acedata 只接受字符串，见 5.5 踩坑记录） |
+| `AI_LLM_ALLOWED_HOSTS` | 6 家预置厂商域名 | 大模型接口地址白名单（SSRF 防护，命中直接放行，不解析 DNS） |
+| `AI_LLM_ALLOW_PRIVATE_HOSTS` | 跟随 `DEBUG` | 是否允许接口地址指向内网 / 本机（本地 Ollama）；生产默认禁止并强制 HTTPS |
 
 ### 5.2 数据模型（11 张表）
 
@@ -240,12 +242,12 @@ npm run preview    # 本地预览构建产物
 | 接口 | 权限 | 说明 |
 | --- | --- | --- |
 | `POST /api/ai/chat/` | 登录 | 同步单轮兜底问答（无记忆）；`{ message }` → `{ reply, sources, used_web }` |
-| `GET / PUT /api/ai/config/` | 登录 | 读 / 存**自己的**大模型配置（按用户隔离；Key 打码返回，提交空值或原打码值视为不修改） |
-| `POST /api/ai/config/test/` | 登录 | 连通性测试：`{ kind: 'llm' \| 'embed', ... }` → `{ ok, detail }`（embed 测试全站固定嵌入模型） |
+| `GET / PUT /api/ai/config/` | 登录 | 读 / 存**自己的**大模型配置（按用户隔离；Key 打码返回，提交空值或原打码值视为不修改；接口地址做 SSRF 校验：仅厂商预设域名或公网 HTTPS，见 `blog/url_safety.py`） |
+| `POST /api/ai/config/test/` | 登录 | 连通性测试：`{ kind: 'llm' \| 'embed', ... }` → `{ ok, detail }`（embed 测试全站固定嵌入模型；llm 先做 SSRF 校验再外呼，禁止跟随重定向） |
 | `POST /api/ai/rag/index/` | 博主 | `{ slug, title, content }` 索引 / 覆盖单篇（保存 / 编辑文章后自动调用） |
 | `POST /api/ai/rag/delete/` | 博主 | `{ slug }` 删除该文章向量（删除文章后自动调用） |
 | `POST /api/ai/rag/rebuild/` | 博主 | `{ articles: [...] }`（≤500 篇）全量重建（原子操作，失败不清空） |
-| `GET /api/ai/rag/status/` | 登录 | 知识库状态（`milvus_ok / chunks / articles / slugs`） |
+| `GET /api/ai/rag/status/` | 博主 | 知识库状态（`milvus_ok / chunks / articles / slugs`） |
 | `GET /api/ai/threads/` | 登录 | 会话列表（≤50 条，按最近活跃排序） |
 | `GET /api/ai/threads/{id}/` | 登录（归属校验） | 会话信息 + 全量消息（从 checkpointer 最新状态回读，含来源） |
 | `DELETE /api/ai/threads/{id}/` | 登录（归属校验） | 删除会话（连同对话记忆数据一并清除） |

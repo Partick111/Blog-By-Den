@@ -6,10 +6,13 @@
  * 区块：
  * 1. 大模型：厂商 → 模型 → 接口地址（选择厂商/模型后自动生成，仍可手动修改）→ API Key；
  *    配置按用户隔离保存，对话消耗各自账号的额度；
- * 2. 知识库管理：Milvus 状态（文章数 / 分块数）+ 全量重建（仅博主可操作）。
+ * 2. 知识库管理：Milvus 状态（文章数 / 分块数）+ 全量重建（仅博主可见 / 可操作）；
+ * 3. 左下角账号安全：修改密码 / 注销账号（弹 AccountSecurityModal）。
  *
  * 说明：
  * - 嵌入模型全站固定（openai:text-embedding-3-small），用户不可配置；
+ * - 接口地址由后端统一做 SSRF 安全校验（保存 / 测试 / 调用均检查）：仅允许厂商预设域名或公网 HTTPS 地址；
+ *   本地开发默认放开内网 / 本机地址（如 http://localhost:11434/v1 的 Ollama），生产默认禁止；
  * - API Key 留空表示不修改（后端保留已保存的 Key；已配置时 placeholder 展示打码值）；
  * - 保存调用 PUT /api/ai/config/（登录即可，按用户隔离）；测试连通性可先测后存；
  * - 保存 / 编辑 / 删除文章时对应接口会自动同步知识库，此处「重建」用于全量兜底
@@ -24,10 +27,12 @@ import {
   AlertCircle,
   CheckCircle2,
   Database,
+  KeyRound,
   Loader2,
   RefreshCw,
   Settings,
   Sparkles,
+  UserX,
   X
 } from 'lucide-vue-next'
 import { LLM_PROVIDERS, findProvider, type AIModelOption } from '@/config/ai-models'
@@ -43,7 +48,9 @@ import {
   type RagStatus
 } from '@/api/ai'
 import { getBlogDetail, getBlogIndex } from '@/api/blog'
+import AccountSecurityModal from '@/components/AccountSecurityModal.vue'
 import { useAuthStore } from '@/stores/auth'
+import { emitAuthExpired } from '@/utils/auth-events'
 import { articlePlainText } from '@/utils/article-text'
 
 /** 由父组件控制显隐：<AISettingsModal v-model:open="show" /> */
@@ -91,6 +98,25 @@ const ragMsg = ref('')
 const rebuilding = ref(false)
 const rebuildProgress = ref({ done: 0, total: 0 })
 const rebuildConfirm = ref(false)
+
+/** 账号安全弹窗（左下角「修改密码 / 注销账号」）：mode 决定打开哪个表单 */
+const showSecurity = ref(false)
+const securityMode = ref<'password' | 'delete'>('password')
+
+function openSecurity(mode: 'password' | 'delete') {
+  securityMode.value = mode
+  showSecurity.value = true
+}
+
+/**
+ * 修改密码 / 注销账号完成：关闭设置弹窗并派发登录引导事件。
+ * 账号安全弹窗层级（z-95）高于设置弹窗，必须先关闭设置弹窗，避免登录窗被遮挡。
+ */
+function onSecurityDone(mode: 'password' | 'delete') {
+  showSecurity.value = false
+  close()
+  emitAuthExpired(mode === 'password' ? '密码已修改，请使用新密码重新登录' : '账号已注销，感谢使用')
+}
 
 /** 统一提取错误文案（后端错误统一 { detail }） */
 function errText(e: unknown): string {
@@ -287,12 +313,13 @@ function onKeydown(e: KeyboardEvent) {
   if (!rebuilding.value) close()
 }
 
-/** 每次打开：载入配置 + 刷新知识库状态 */
+/** 每次打开：载入配置 + （仅博主）刷新知识库状态 */
 watch(visible, v => {
   if (v) {
     rebuildConfirm.value = false
     void loadConfig()
-    void loadRag()
+    // 知识库区块仅博主可见；普通用户不请求状态接口（后端同样收紧为仅博主）
+    if (auth.isSuperuser) void loadRag()
   }
 })
 
@@ -379,6 +406,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               </header>
               <p class="text-secondary mt-1 text-[10px] leading-relaxed">
                 每个用户各存一份自己的配置，对话消耗你本人的 API Key 额度，与其他用户互不影响。
+                接口地址仅允许厂商预设域名或公网 HTTPS 地址（本地开发可放开内网 / 本机地址）。
               </p>
 
               <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -421,7 +449,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
               <div class="mt-3">
                 <span class="text-secondary mb-1 block text-xs"
-                  >接口地址（Base URL，选择厂商后自动生成）</span
+                  >接口地址（Base URL，选择厂商后自动生成，仅允许 HTTPS 公网地址）</span
                 >
                 <input
                   v-model="llmForm.baseUrl"
@@ -474,8 +502,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               </div>
             </section>
 
-            <!-- ② 知识库管理（嵌入模型固定；重建仅博主可操作） -->
+            <!-- ② 知识库管理（仅博主可见：普通用户不展示 Milvus 状态与内部报错） -->
             <section
+              v-if="auth.isSuperuser"
               class="mt-4 rounded-2xl border p-4"
               :style="{ borderColor: 'var(--color-border)', backgroundColor: 'var(--color-card)' }"
             >
@@ -521,7 +550,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                   {{ ragLoading ? '正在读取状态…' : '状态不可用' }}
                 </p>
                 <p class="text-secondary mt-1 text-[10px]">
-                  嵌入模型固定为 openai:text-embedding-ada-002（全站统一，无需配置）。 保存 /
+                  嵌入模型固定为 openai:text-embedding-3-small（全站统一，无需配置）。 保存 /
                   编辑文章会自动分块并写入知识库，删除文章会移除对应向量；下方重建用于全量兜底。
                 </p>
               </div>
@@ -566,7 +595,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                 </template>
                 <template v-else>
                   <button
-                    v-if="auth.isSuperuser"
                     type="button"
                     class="text-secondary flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition-colors hover:text-brand disabled:opacity-50"
                     @click="rebuildConfirm = true"
@@ -574,10 +602,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                     <RefreshCw :size="12" />
                     重建知识库
                   </button>
-                  <p v-else class="text-secondary text-[10px] leading-relaxed">
-                    全量重建消耗嵌入额度，仅博主可操作；日常保存 /
-                    编辑文章会自动同步，无需手动重建。
-                  </p>
                 </template>
                 <p
                   v-if="ragMsg"
@@ -589,11 +613,32 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               </div>
             </section>
 
-            <!-- 底部操作 -->
-            <footer class="mt-5 flex items-center justify-end gap-3">
+            <!-- 底部操作：左下角账号安全（修改密码 / 注销账号） -->
+            <footer class="mt-5 flex flex-wrap items-center gap-3">
+              <div class="flex flex-wrap items-center gap-2 sm:mr-auto">
+                <button
+                  type="button"
+                  class="text-secondary flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition-colors hover:text-brand disabled:opacity-50"
+                  :disabled="saving || rebuilding"
+                  @click="openSecurity('password')"
+                >
+                  <KeyRound :size="12" />
+                  修改密码
+                </button>
+                <button
+                  type="button"
+                  class="flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition-opacity hover:opacity-80 disabled:opacity-50"
+                  style="color: #e5484d"
+                  :disabled="saving || rebuilding"
+                  @click="openSecurity('delete')"
+                >
+                  <UserX :size="12" />
+                  注销账号
+                </button>
+              </div>
               <p
                 v-if="saveMsg"
-                class="mr-auto max-w-[60%] text-xs break-words"
+                class="max-w-[40%] text-xs break-words"
                 :style="{ color: saveMsg === '已保存' ? '#46a758' : '#e5484d' }"
               >
                 {{ saveMsg }}
@@ -620,6 +665,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         </section>
       </div>
     </Transition>
+
+    <!-- 账号安全弹窗：修改密码 / 注销账号（自身 Teleport 到 body，层级高于本弹窗） -->
+    <AccountSecurityModal v-model:open="showSecurity" :mode="securityMode" @done="onSecurityDone" />
   </Teleport>
 </template>
 

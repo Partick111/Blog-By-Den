@@ -9,7 +9,7 @@
  * - /ai/rag/index/     索引单篇文章（保存 / 编辑文章后调用，仅博主）
  * - /ai/rag/delete/    删除文章向量（删除文章后调用，仅博主）
  * - /ai/rag/rebuild/   全量重建知识库（仅博主）
- * - /ai/rag/status/    知识库状态（登录可读）
+ * - /ai/rag/status/    知识库状态（仅博主）
  * - /ai/threads/       会话列表 / 详情 / 删除（历史记录；消息由 checkpointer 持久化）
  *
  * 说明：嵌入模型全站固定（openai:text-embedding-3-small），不在配置接口中。

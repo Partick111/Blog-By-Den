@@ -3,7 +3,8 @@
  *
  * 用途：AI 设置弹窗中「选择厂商 + 选择模型」后自动生成接口地址（base_url），
  * 所有预设均使用 OpenAI 兼容协议（langchain-openai 直连）；
- * 选「自定义」时可手动填写任意兼容接口与模型名。
+ * 选「自定义」时可手动填写任意兼容接口与模型名（后端做 SSRF 安全校验：
+ * 仅允许厂商预设域名或公网 HTTPS 地址，本地开发可放开内网地址，见 blog_terminal/blog/url_safety.py）。
  *
  * 说明：
  * - 嵌入模型全站固定（openai:text-embedding-3-small，服务端设置），前端不提供配置；
