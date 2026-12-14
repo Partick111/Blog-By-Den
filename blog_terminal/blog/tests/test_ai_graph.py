@@ -199,19 +199,19 @@ class GraphNodeTests(TestCase):
 
     def test_web_search_node_uses_search_query(self):
         results = [{"title": "t", "url": "https://example.com", "snippet": "s"}]
-        with mock.patch.object(ai_graph, "bing_search", return_value=results) as bing:
+        with mock.patch.object(ai_graph.web_search, "search", return_value=results) as web:
             out = ai_graph._web_search_node(
                 {
                     "messages": [HumanMessage("它怎么部署")],
                     "search_query": "Vue3 项目怎么部署",
                 }
             )
-        bing.assert_called_once_with("Vue3 项目怎么部署")
+        web.assert_called_once_with("Vue3 项目怎么部署")
         self.assertEqual(out["web_results"], results)
 
-        with mock.patch.object(ai_graph, "bing_search", return_value=[]) as fallback_bing:
+        with mock.patch.object(ai_graph.web_search, "search", return_value=[]) as fallback_web:
             ai_graph._web_search_node({"messages": [HumanMessage("原问题")]})
-        fallback_bing.assert_called_once_with("原问题")
+        fallback_web.assert_called_once_with("原问题")
 
     def test_notice_and_generate_use_original_question(self):
         notice = ai_graph._no_content_node(

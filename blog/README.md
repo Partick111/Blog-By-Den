@@ -67,7 +67,7 @@ npm run build     # 类型检查 + 生产构建：vue-tsc -b && vite build，产
 npm run preview   # 本地预览 dist/ 构建产物
 ```
 
-开发服务器固定端口 `2026`，并开启了 `host: true`（同网段设备可通过本机 IP 访问），不自动打开浏览器，配置见 `vite.config.ts`；开发期 `/api` 与 `/media`（音乐等媒体文件）请求代理到后端 `http://127.0.0.1:8080`（`server.proxy`），`/ws` 的 WebSocket（AI 流式问答）同样经代理转发（`ws: true`）。
+开发服务器固定端口 `2026`，并开启了 `host: true`（同网段设备可通过本机 IP 访问），不自动打开浏览器，配置见 `vite.config.ts`；开发期 `/api`、`/media`（音乐等媒体文件）、`/sitemap.xml` 与 `/robots.txt`（SEO 端点）请求代理到后端 `http://127.0.0.1:8080`（`server.proxy`），`/ws` 的 WebSocket（AI 流式问答）同样经代理转发（`ws: true`）。
 
 ### 启动后端（登录/注册认证所需）
 
@@ -97,7 +97,7 @@ docker compose -f <milvus-standalone-docker-compose.yml 所在目录>/milvus-sta
 
 默认连接 `http://127.0.0.1:19530`（可用环境变量 `MILVUS_URI` 覆盖，见 `blog_terminal/blog_terminal/settings.py`）。未启动 Milvus 时浏览文章与登录不受影响，仅 AI 助手与知识库管理不可用。
 
-前端项目当前没有 `.env` 文件，也无须配置任何环境变量即可直接启动（默认 API 前缀为 `/api`，经 Vite 代理到 8080，见 5.1 节）；后端启用注册邀请码时可在 `blog/.env` 设 `VITE_REGISTRATION_INVITE_REQUIRED=true` 让注册表单显示邀请码输入框；后端首次运行先执行 `copy .env.example .env`，本地开发需显式写 `DJANGO_DEBUG=true`（`DEBUG` 默认 `False`，未设置会触发生产启动校验报错），并填写 `AI_EMBED_API_KEY`；本地开发下缺失 `AI_EMBED_API_KEY` 时仅 AI 问答与知识库管理不可用，浏览文章、登录等其余功能不受影响（数据库参数不填时使用上述默认值）。
+前端项目当前没有 `.env` 文件，也无须配置任何环境变量即可直接启动（默认 API 前缀为 `/api`，经 Vite 代理到 8080，见 5.1 节）；后端启用注册邀请码时可在 `blog/.env` 设 `VITE_REGISTRATION_INVITE_REQUIRED=true` 让注册表单显示邀请码输入框；域名确定后可设 `VITE_SITE_URL=https://blog.example.com` 让 canonical / OG / JSON-LD 输出绝对地址（未设置时输出站内相对路径）；后端首次运行先执行 `copy .env.example .env`，本地开发需显式写 `DJANGO_DEBUG=true`（`DEBUG` 默认 `False`，未设置会触发生产启动校验报错），并填写 `AI_EMBED_API_KEY`；本地开发下缺失 `AI_EMBED_API_KEY` 时仅 AI 问答与知识库管理不可用，浏览文章、登录等其余功能不受影响（数据库参数不填时使用上述默认值）。
 
 ---
 
@@ -105,10 +105,10 @@ docker compose -f <milvus-standalone-docker-compose.yml 所在目录>/milvus-sta
 
 ```
 blog/
-├── index.html                    # 入口 HTML：字体预连接、favicon 三行 link
+├── index.html                    # 入口 HTML：默认 title/description、og:site_name、字体预连接、favicon 三行 link
 ├── package.json                  # 依赖与脚本
 ├── postcss.config.mjs            # Tailwind v4 的 PostCSS 接入
-├── vite.config.ts                # 别名 @ -> src、开发端口 2026、/api、/media、/ws 代理到 Django 后端
+├── vite.config.ts                # 别名 @ -> src、开发端口 2026、/api、/media、/ws、/sitemap.xml、/robots.txt 代理到 Django 后端
 ├── tsconfig.json                 # 应用侧 TS 配置（含 vite.config.ts，引用 tsconfig.node.json）
 ├── tsconfig.node.json            # Node 侧 TS 配置（composite: true）
 ├── public/
@@ -123,10 +123,10 @@ blog/
 │   ├── consts.ts                 # 全局常量（卡片间距、动画延迟、localStorage 前缀）
 │   ├── api/                      # 数据访问层（文章 CRUD blog.ts、站点内容 content.ts、统计 stats.ts、AI 助手 ai.ts、axios 封装 client.ts）
 │   ├── components/               # 通用组件（AI 入口、音乐歌单、弹窗等）+ cards/ 首页卡片 + icons/
-│   ├── composables/              # useCenter / useSize 响应式视口封装、useAiChat（AI 流式对话 + 会话管理）
+│   ├── composables/              # useCenter / useSize 响应式视口封装、useAiChat（AI 流式对话 + 会话管理）、usePageMeta（动态 meta / OG / JSON-LD）
 │   ├── config/                   # site-content.json 站点配置、card-styles.json 卡片布局、ai-models.ts 模型预设
 │   ├── layout/AppLayout.vue      # 全站布局：背景、导航卡、日夜切换、音乐入口、回到顶部
-│   ├── router/index.ts           # 路由表与标题设置
+│   ├── router/index.ts           # 路由表、标题设置与路由切换时重置页面元信息（afterEach resetPageMeta）
 │   ├── stores/                   # Pinia stores（config / theme / size / center / auth / read-articles / music / share-links / life-records / projects）
 │   ├── styles/                   # globals.css 全局样式、article.css 正文排版、theme.css 主题
 │   ├── types/                    # blog.ts 文章类型、content.ts 站点内容类型（项目 / 生活 / 分享 / 关于）
@@ -148,6 +148,7 @@ blog/
 | `src/utils/markdown.ts` | Markdown 渲染链路：marked 解析 + shiki 代码高亮（含复制按钮）+ KaTeX 公式 + DOMPurify 清洗 + 标题锚点/TOC 收集；另提供 `enhanceHtmlContent` 增强富文本 HTML（编辑保存的文章同样高亮 / 公式 / 锚点） |
 | `src/utils/tinymce.ts` | TinyMCE 自托管初始化配置（`makeTinyMceInit`），写文章弹窗、文章编辑页与关于页编辑共用 |
 | `src/utils/article-text.ts` | 仅保留 `htmlToPlainText`：正文纯文本提取，用于表单非空校验与 AI 摘要输入（RAG 结构化提取已移到后端，不再由前端提交纯文本） |
+| `src/composables/usePageMeta.ts` | 页面 SEO 元信息组合式函数：写入 / 更新 title、description、OG、Twitter Card、canonical 与 JSON-LD（文章详情为 `BlogPosting`）；`VITE_SITE_URL` 拼装绝对地址（未设置输出相对路径）；`resetPageMeta` 供路由切换清理上一页动态标签 |
 | `src/stores/` | 主题、视口、站点配置、登录态、已读记录等状态 |
 | `src/stores/auth.ts` | 登录态（Pinia + localStorage）：真实后端认证、启动时 token 预检与 `/auth/me` 校验（同步 `is_superuser` 博主身份）、401 同步登出 |
 | `src/stores/music.ts` | 全局音乐播放器：歌单来自后端 `GET /api/music/`（音频存 `MEDIA_ROOT/music/`，后端解析 ID3）、博主上传（`POST /api/music/upload/`，后端鉴权）、audio 单例、单曲循环 / 列表循环、进度与错误提示（左下角入口 / 歌单弹窗 / 首页音乐卡共享） |
@@ -240,7 +241,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 | 结构化提取 | 后端 `blog/article_text.py` 从数据库原文提取 section（HTML 用 lxml：标题栈 / 围栏代码保留缩进 / 表格 / 图片 alt / 列表与引用前缀，丢弃 script/style；Markdown 用 markdown-it-py：保留标题层级 / 围栏代码 / 表格 / `$...$` 与 `$$...$$` 公式原文 / 图片 alt） |
 | 文档分块 | 每个 section（继承 `heading_path`）内用 LangChain `RecursiveCharacterTextSplitter`（chunk_size 500 / overlap 80，中文分隔符含换行、句号、问号等）；嵌入输入拼 `《标题》/小节路径\n原块`，落库 `text` 为原块原文；chunk 带 `heading_path / tags（JSON 字符串） / published_at` |
 | 混合检索 | BM25（`rank_bm25` + jieba 中文分词，过滤疑问词 / 虚词）与向量检索各取 Top 8，RRF 融合（k=60）后按 slug 去重（每篇最多 2 条）取 Top 4；命中判定多信号融合：英文 / 数字专名主题区检查（最前）→ 向量 ≥ `AI_RAG_SCORE_THRESHOLD`（0.35）高置信命中，或向量 ≥ `AI_RAG_SCORE_THRESHOLD_LOW`（0.22）且 BM25 最高分 > 0、查询 token 覆盖率 ≥ `AI_RAG_BM25_COVERAGE_MIN`（0.5）的补充命中；返回 `best_sim / bm25_best / bm25_coverage / rrf_best` 信号字段；检索结果携带元数据，`ai_graph` 检索后按数据库 `status=published` 过滤孤儿 / 草稿向量；嵌入调用受 `AI_EMBED_DAILY_BUDGET` 日预算保护（超限提示「今日 AI 检索额度已用完，请明天再试」） |
-| 问答编排 | LangGraph 状态图：query rewrite（多轮才启用；单轮跳过；5 秒超时 / 异常 / 空白回退原问题；结果写入内部 `search_query` 不写入 messages）→ 检索（与联网搜索用改写问题）→ 命中则基于博客片段生成回答（上下文格式 `[片段i]《标题》/ 小节路径（日期 · 标签）\n正文…`；来源仅展示回答实际引用的文章）；未命中先表述「博客中没有找到相应内容」，再通过 Bing 网页搜索联网补充（附网页来源）；生成与拒答用原问题 |
+| 问答编排 | LangGraph 状态图：query rewrite（多轮才启用；单轮跳过；5 秒超时 / 异常 / 空白回退原问题；结果写入内部 `search_query` 不写入 messages）→ 检索（与联网搜索用改写问题）→ 命中则基于博客片段生成回答（上下文格式 `[片段i]《标题》/ 小节路径（日期 · 标签）\n正文…`；来源仅展示回答实际引用的文章）；未命中先表述「博客中没有找到相应内容」，再联网搜索补充（Tavily / Serper / Brave 官方 API 优先 + Bing 回退 + 缓存 600s + URL 清洗；附清洗后的 http/https 网页来源，无有效结果或信息不足时直接拒答，`used_web=true` 且 `sources=[]`）；生成与拒答用原问题 |
 | 会话历史 | 全量消息由 checkpointer 按会话持久化（存 MySQL）；生成时将最近 6 条注入上下文（本轮提问自动去重） |
 
 **流式输出与对话记忆（WebSocket）**
@@ -279,11 +280,25 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 - **后台 worker 必须运行**：`IndexJob` 任务按 `select_for_update(skip_locked=True)` 认领，失败累计 attempts（3 次置 failed），活跃集合仍为旧 schema 时保持 pending 不计次数、等待重建后继续；检索端 `ai_graph` 会按数据库 published 状态过滤孤儿 / 草稿向量。
 - **部署注意**：上线需 `pip install -r requirements.txt`（新增 `markdown-it-py>=3.0`）、执行 `migrate` 并配置 worker（systemd 示例见 `blog_terminal/deploy/blog-index-worker.service.example`）；`.rag_active_collection.json` 为运行时活跃集合指针（已加入 `.gitignore`），与 `.rag_embed_meta.json` 一同由后端原子写入。
 - 所有模型接口走 OpenAI 兼容协议（`langchain-openai` 直连），预设含 DeepSeek / 阿里云百炼 / 智谱 / Kimi / 硅基流动 / OpenAI / 本地 Ollama 与自定义。
-- 联网搜索使用 Bing 网页搜索（免 Key），结果仅在知识库未命中时使用。
+- 联网搜索优先官方搜索 API（后端 `.env` 配 `WEB_SEARCH_PROVIDER` = `tavily` / `serper` / `brave` 与 `WEB_SEARCH_API_KEY`），未配置或失败且 `WEB_SEARCH_FALLBACK_BING=true`（默认）时回退 Bing 网页搜索（免 Key）；结果按规范化 query 缓存 `WEB_SEARCH_CACHE_TTL`（默认 600s）；来源仅保留清洗后的 http/https 链接；仅在知识库未命中时使用（最多 5 条，无有效结果或信息不足时直接拒答）。
 - **配置权限**：所有登录用户都可以在设置弹窗配置自己的大模型（对话消耗各自账号的额度，互不影响）；知识库全量重建仅博主（`is_superuser`）可操作（嵌入额度由站点统一承担）。API Key 仅保存在后端数据库（按用户隔离），前端不回显明文。
 - **WebSocket 依赖**：后端以 ASGI（daphne）方式启动（`channels` / `daphne` 已加入 `requirements.txt`，`daphne` 置于 `INSTALLED_APPS` 首位后 `runserver` 自动接管）；生产部署需由反向代理（Nginx 等）将 `/ws/` 转发到 ASGI 服务（保留 Upgrade 头），`/api` 同理转发。
 - **成本与注册策略**：全站嵌入调用受 `AI_EMBED_DAILY_BUDGET`（默认 0=不限）日预算保护，超限时问答 / 重建返回「今日 AI 检索额度已用完，请明天再试」；公开注册可用后端 `ALLOW_REGISTRATION=false` 关闭，或用 `REGISTRATION_INVITE_CODE` 启用邀请码（前端设 `VITE_REGISTRATION_INVITE_REQUIRED=true` 显示邀请码输入框）；
-- **检索评测与自动化测试**：调阈值前先跑 `python manage.py eval_rag`（`_eval/rag_queries.jsonl`：8 命中 + 4 拒答，输出 TP/FP/FN/TN 与错例，`--strict` 有误判非零退出）；后端 `python manage.py test blog.tests -v 2` 共 93 项（外部依赖全部 mock，断网可跑），CI 见根目录 `.github/workflows/ci.yml`。
+- **检索评测与自动化测试**：调阈值前先跑 `python manage.py eval_rag`（`_eval/rag_queries.jsonl`：8 命中 + 4 拒答，输出 TP/FP/FN/TN 与错例，`--strict` 有误判非零退出）；后端 `python manage.py test blog.tests -v 2` 共 119 项（含 `test_web_search.py` 18 项与 `test_seo.py` 8 项；外部依赖全部 mock，断网可跑），CI 见根目录 `.github/workflows/ci.yml`。
+
+### 5.7 SEO（动态 meta / sitemap / robots / 分享预渲染）
+
+SPA 的原始 HTML 只有全站 title / description，不执行 JS 的爬虫抓不到文章标题、摘要与正文。当前采用阶段 A 低成本方案（完整 SSR/SSG 留档于阶段 B）：
+
+- **前端动态 meta**：`src/composables/usePageMeta.ts` 按页面写入 `document.title`、`meta[name=description]`、`og:*`、`twitter:*`、`link[rel=canonical]` 与 `script#page-jsonld`；`router.afterEach` 先 `resetPageMeta()` 清除上一页动态标签并恢复默认标题，目标页组件 setup 时再由 `usePageMeta` 覆盖（不在 `onUnmounted` 恢复，避免卸载与路由切换竞争）。已接入：`BlogDetailView`（标题 / 摘要 / 封面 / `og:type=article` / canonical `/blog/<slug>` / `BlogPosting` JSON-LD：headline、description、datePublished、dateModified、author、mainEntityOfPage、条件 image、keywords；详情接口暂无更新时间，`dateModified` 暂以发布日期代替）、`BlogListView`（`/blog`）、`AboutView`（`/about`）。
+- **绝对地址占位**：`VITE_SITE_URL`（`blog/.env`，构建期注入）用于拼装 canonical / OG / JSON-LD 绝对地址；未设置时 `absoluteSiteUrl` 输出站内相对路径（如 `/blog/<slug>`），域名确定后填入 `https://blog.example.com` 重新构建即生效，无需改代码。
+- **后端 SEO 端点**（`blog_terminal/blog/seo.py`，挂在根路径，不在 `/api/` 下）：
+  - `GET /sitemap.xml`：静态页 `/`、`/blog`、`/about` + 全部已发布文章 `/blog/<slug>`（草稿不出现，`lastmod` 取 `updated_at` 日期、无则 `date`）；
+  - `GET /robots.txt`：`User-agent: *`、`Disallow: /admin`、`Disallow: /api/`、`Sitemap: {站点}/sitemap.xml`；
+  - `GET /share/blog/<slug>`：分享预渲染最小 HTML（title / description / canonical / `og:*` / `twitter:*` / JSON-LD / 摘要 / 封面 / 「阅读全文」链接），草稿与不存在返回 404；无封面时 `twitter:card=summary` 且省略图片标签，摘要缺省取正文纯文本截断 150 字 + `…`；模板变量自动转义、JSON-LD 转义 `<` / `>` / `&` 防 `</script>` 逃逸。
+- **开发代理**：`vite.config.ts` 已将 `/sitemap.xml`、`/robots.txt` 代理到后端 8080。
+- **生产 Nginx**：`/sitemap.xml`、`/robots.txt` 反代后端；`/blog/<slug>` 对社交 / 搜索引擎爬虫 UA（`facebookexternalhit` / `Twitterbot` / `TelegramBot` / `WhatsApp` / `Slackbot` / `Discordbot` / `Baiduspider` / `bingbot`）内部重写到 `/share/blog/<slug>`，普通浏览器仍走 SPA；`/share/blog/` 仅 `internal` 可访问。完整 Nginx 示例见 `blog_terminal/deploy/nginx.conf.example`（含爬虫 UA `map`、sitemap/robots 反代与内部重写）与根 `README.md` 5.8 节。
+- **已知边界**：不执行 JS 的爬虫仅在 `/blog/<slug>` 由 Nginx 按 UA 返回预渲染 HTML，其他路径仍为 SPA 外壳；Googlebot 可执行 JS 可走 SPA；绝对地址需域名确定后配置 `VITE_SITE_URL` 与后端 `SITE_URL`。
 
 ---
 
@@ -317,7 +332,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 **站点框架**
 
-- 路由：首页 `/`、文章列表 `/blog`、文章详情 `/blog/:slug`、文章编辑 `/blog/:slug/edit`（requiresAuth + 页面内校验 is_superuser，仅博主）、关于 `/about`、我的项目 `/projects`、生活记录 `/life`、推荐分享 `/share`，未匹配路径重定向到首页；按路由 `meta.title` 设置 `document.title`，格式为「页面名 - YYsuni」。
+- 路由：首页 `/`、文章列表 `/blog`、文章详情 `/blog/:slug`、文章编辑 `/blog/:slug/edit`（requiresAuth + 页面内校验 is_superuser，仅博主）、关于 `/about`、我的项目 `/projects`、生活记录 `/life`、推荐分享 `/share`，未匹配路径重定向到首页；按路由 `meta.title` 设置 `document.title`，格式为「页面名 - Partick」；页面级动态 description / OG / Twitter Card / canonical / JSON-LD 见 5.7 节。
 - 滚动行为：带锚点跳转时平滑滚动并预留 90px 顶部间距，浏览器前进/后退时恢复原滚动位置。
 - 布局：彩色气泡背景（`BlurredBubblesBackground`）、导航卡、回到顶部按钮（移动端显示）、路由切换淡入淡出过渡。
 - 导航卡两种形态：首页为左侧竖排完整卡（头像 + 站点名 + 5 个导航项 + 悬停高亮罩），其他页面为左上角横向图标胶囊，移动端强制图标形态。
@@ -375,7 +390,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 **Q2：为什么项目里没有 `.env` 文件？**
 
-前端默认 API 前缀为 `/api`，经 Vite 代理到 `127.0.0.1:8080`，无需环境变量；后端换地址时新建 `blog/.env` 设置 `VITE_DEV_PROXY_TARGET`（开发代理目标），需要直连其他 API 前缀时再设 `VITE_API_BASE_URL`（见 5.1 节）。
+前端默认 API 前缀为 `/api`，经 Vite 代理到 `127.0.0.1:8080`，无需环境变量；后端换地址时新建 `blog/.env` 设置 `VITE_DEV_PROXY_TARGET`（开发代理目标），需要直连其他 API 前缀时再设 `VITE_API_BASE_URL`（见 5.1 节）；正式域名确定后可设 `VITE_SITE_URL` 让 canonical / OG / JSON-LD 输出绝对地址（见 5.7 节）。
 
 **Q3：开发服务器为什么固定在 2026 端口？改端口要动哪里？**
 
@@ -417,7 +432,8 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 ## 9. 已知限制
 
 - 存量文章与旧版集合结构需由博主在「AI 设置 → 重建知识库」做一次全量收录 / 升级（嵌入模型已固定）；此后发布 / 编辑 / 下架 / 删除由后端 `IndexJob` 队列同步，需保持 `python manage.py run_index_worker` 常驻或配置定时 `--once` 任务。
-- 后端已配置自动化测试（`blog/tests/` 93 项，外部依赖全部 mock）与 CI（`.github/workflows/ci.yml`：后端测试 + 前端构建 / ESLint）；前端仍无单测，回归依赖构建与手工验证。
+- 后端已配置自动化测试（`blog/tests/` 119 项，外部依赖全部 mock）与 CI（`.github/workflows/ci.yml`：后端测试 + 前端构建 / ESLint）；前端仍无单测，回归依赖构建与手工验证。
 - 生产部署需手工执行构建与 Nginx / ASGI 配置（详见根目录 README 的 FAQ Q8）；音乐上传仅做扩展名与大小校验，建议同时在 Nginx 层限制请求体大小。
+- SEO 为阶段 A（动态 meta / sitemap / robots / 分享预渲染页），未做 SSR/SSG；不执行 JS 的爬虫仅在 `/blog/<slug>` 由 Nginx 按 UA 重写到预渲染页；域名绝对地址需填 `VITE_SITE_URL` 与后端 `SITE_URL`。
 - 通道层默认单进程内存实现（memory），多 worker 部署需切换 redis 通道层（`CHANNEL_LAYER_BACKEND=redis`）。
 *（内容由AI生成，仅供参考）*

@@ -9,6 +9,7 @@ import { useReadArticlesStore } from '@/stores/read-articles'
 import { useConfigStore } from '@/stores/config'
 import { useAuthStore } from '@/stores/auth'
 import { useSize } from '@/composables/useSize'
+import { absoluteSiteUrl, usePageMeta, type PageMeta } from '@/composables/usePageMeta'
 import { Eye, Heart, SquarePen, Trash2, X } from 'lucide-vue-next'
 import BlogSidebar from '@/components/BlogSidebar.vue'
 import type { BlogPost } from '@/types/blog'
@@ -82,6 +83,37 @@ const dateStr = computed(() =>
 const tags = computed(() => post.value?.config?.tags || [])
 const summary = computed(() => post.value?.config?.summary || '')
 const cover = computed(() => post.value?.config?.cover || '')
+
+/** 动态 SEO 元信息：文章加载完成后同步 title / description / OG / canonical / BlogPosting JSON-LD */
+const pageMeta = computed<PageMeta | null>(() => {
+  const p = post.value
+  if (!p) return null
+  const articleTitle = p.config?.title || slug.value
+  const description = p.config?.summary || `${articleTitle} - Patrick 的个人博客`
+  const detailUrl = `/blog/${slug.value}`
+  const coverUrl = p.config?.cover || ''
+  return {
+    title: articleTitle,
+    description,
+    image: coverUrl || undefined,
+    type: 'article',
+    url: detailUrl,
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@type': 'BlogPosting',
+      headline: articleTitle,
+      description,
+      datePublished: p.config?.date,
+      // 详情接口未返回更新时间，暂以发布日期代替 dateModified
+      dateModified: p.config?.date,
+      author: { '@type': 'Person', name: 'Patrick' },
+      mainEntityOfPage: absoluteSiteUrl(detailUrl),
+      ...(coverUrl ? { image: absoluteSiteUrl(coverUrl) } : {}),
+      ...(p.config?.tags?.length ? { keywords: p.config.tags.join(',') } : {})
+    }
+  }
+})
+usePageMeta(pageMeta)
 
 /** 进入文章编辑页（仅博主可见入口） */
 function goEdit() {

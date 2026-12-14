@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { resetPageMeta, setDocumentTitle } from '@/composables/usePageMeta'
 import { useAuthStore } from '@/stores/auth'
 import { emitAuthRequired } from '@/utils/auth-events'
 
@@ -86,9 +87,10 @@ router.beforeEach(to => {
 })
 
 router.afterEach(to => {
-  const siteTitle = 'Partick'
-  const pageTitle = typeof to.meta.title === 'string' ? to.meta.title : ''
-  document.title = pageTitle ? `${pageTitle} - ${siteTitle}` : siteTitle
+  // 先清理上一页动态 meta / JSON-LD 并恢复通用标题，目标页组件的 usePageMeta
+  // 会在 setup 时再覆盖为页面专属元信息（避免旧页面残留与卸载时机竞争）
+  resetPageMeta()
+  setDocumentTitle(typeof to.meta.title === 'string' ? to.meta.title : '')
 })
 
 export default router

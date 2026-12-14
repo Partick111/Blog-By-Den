@@ -60,6 +60,11 @@ if not SECRET_KEY:
 # 域名不在列表内时浏览器收到 403，表现为「AI 一直连不上」而不是 CORS 报错。
 ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=["127.0.0.1", "localhost"])
 
+# 站点对外绝对地址（SEO 用：sitemap / robots / 分享预渲染页；前端 VITE_SITE_URL 对应同一域名）：
+# 形如 https://blog.example.com（不带末尾斜杠）；留空时按请求 Host / X-Forwarded-* 动态拼装
+# （域名确定后填入即可，见 docs/修复方案-安全与架构审视12项.md 第 11 项）
+SITE_URL = env("SITE_URL", default="").strip().rstrip("/")
+
 # ===== 反向代理 / HTTPS（wss 依赖）=====
 # Nginx 等反向代理终止 TLS 后以 http 回源，Django 通过该头识别原始请求为 https；
 # 缺少此配置时 request.is_secure() 为 False，Secure Cookie / 绝对 URL 判断都会出错。
@@ -321,6 +326,15 @@ AI_RAG_TOP_K = env.int("AI_RAG_TOP_K", default=4)
 # 防止开多连接绕过单连接串行高频刷；超限消息被拒绝并提示稍后再试）
 AI_WS_RATE_LIMIT = env.int("AI_WS_RATE_LIMIT", default=20)
 AI_WS_RATE_WINDOW = env.int("AI_WS_RATE_WINDOW", default=60)
+# 联网搜索（实现见 blog/web_search.py）：
+# - WEB_SEARCH_PROVIDER：tavily | serper | brave（留空仅 Bing HTML 回退）；
+# - WEB_SEARCH_API_KEY：对应官方搜索 API Key（留空视为未配置）；
+# - WEB_SEARCH_FALLBACK_BING：API 未配置 / 调用失败时是否回退 Bing 网页抓取；
+# - WEB_SEARCH_CACHE_TTL：结果缓存秒数（按规范化 query 去重；0 表示不缓存）。
+WEB_SEARCH_PROVIDER = env("WEB_SEARCH_PROVIDER", default="").strip().lower()
+WEB_SEARCH_API_KEY = env("WEB_SEARCH_API_KEY", default="").strip()
+WEB_SEARCH_FALLBACK_BING = env.bool("WEB_SEARCH_FALLBACK_BING", default=True)
+WEB_SEARCH_CACHE_TTL = env.int("WEB_SEARCH_CACHE_TTL", default=600)
 # 固定嵌入模型（全站统一，用户不可配置）：openai:text-embedding-3-small（1536 维，经 acedata 代理）
 # 凭证与参数统一放 blog_terminal/.env（模板见 .env.example），代码中不再保留明文 Key；
 # 未配置 AI_EMBED_API_KEY 时仅 AI 问答与知识库管理不可用，浏览 / 登录等功能不受影响。

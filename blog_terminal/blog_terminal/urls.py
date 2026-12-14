@@ -20,10 +20,17 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
 
+from blog import seo
+
 urlpatterns = [
     path("admin/", admin.site.urls),
     # 业务接口统一挂载在 /api/ 下（前端 Vite dev 代理同路径转发）
     path("api/", include("blog.urls")),
+    # SEO 端点（根路径，不经 /api/；生产由 Nginx 反代 /sitemap.xml、/robots.txt，
+    # 并对指定爬虫 UA 将 /blog/<slug> 内部重写到 /share/blog/<slug>）
+    path("sitemap.xml", seo.sitemap, name="seo-sitemap"),
+    path("robots.txt", seo.robots, name="seo-robots"),
+    path("share/blog/<str:slug>", seo.article_share, name="seo-share-article"),
 ]
 
 if settings.DEBUG:

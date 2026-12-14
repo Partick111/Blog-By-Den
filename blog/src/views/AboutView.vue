@@ -15,6 +15,7 @@ import LikeButton from '@/components/LikeButton.vue'
 import { contentErrorMessage, getAboutContent, updateAboutContent } from '@/api/content'
 import { useConfigStore } from '@/stores/config'
 import { useAuthStore } from '@/stores/auth'
+import { usePageMeta } from '@/composables/usePageMeta'
 import { htmlToPlainText } from '@/utils/article-text'
 import { makeTinyMceInit } from '@/utils/tinymce'
 import type { AboutContent } from '@/types/content'
@@ -41,6 +42,14 @@ const bilibiliUrl =
 
 /** 展示标题 */
 const displayTitle = computed(() => data.value?.title || '关于')
+
+/** 动态 SEO 元信息：标题随关于页数据更新 */
+usePageMeta(() => ({
+  title: displayTitle.value,
+  description: '关于 Patrick：个人简介、联系方式与站点说明。',
+  type: 'website',
+  url: '/about'
+}))
 
 /** 展示正文（DOMPurify 二次清洗后渲染） */
 const displayHtml = computed(() => DOMPurify.sanitize(data.value?.html ?? ''))

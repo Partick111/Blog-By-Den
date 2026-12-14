@@ -24,7 +24,7 @@
                                     ├── Milvus（127.0.0.1:19530）：向量知识库 blogRAG（版本化集合 + 活跃集合指针）
                                     ├── acedata：全站固定嵌入模型 text-embedding-3-small
                                     ├── 用户自配大模型：OpenAI 兼容接口（对话生成）
-                                    └── Bing 网页搜索：知识库未命中时联网补充
+                                    └── 联网搜索：官方搜索 API 优先（Tavily / Serper / Brave），未配置 / 失败回退 Bing（知识库未命中时）
 ```
 
 ### 端口与地址
@@ -62,7 +62,7 @@
 | AI 编排 | LangChain + LangGraph（固定问答状态图 + 自研 Django ORM Checkpointer） |
 | 检索 | rank_bm25 + jieba（BM25 关键词通道）、向量通道、RRF 融合、专名门 + 多信号命中判定 |
 | 文本提取 | lxml（HTML）+ markdown-it-py（Markdown）：保留标题层级 / 围栏代码 / 表格 / 公式 / 图片 alt |
-| 联网搜索 | requests + lxml 解析 Bing 结果页（免 Key 直爬） |
+| 联网搜索 | 官方搜索 API 优先（Tavily / Serper / Brave）+ 回退 Bing 结果页抓取（requests + lxml）+ Django cache 结果缓存 + URL 清洗 |
 | 嵌入模型 | 全站固定 `openai:text-embedding-3-small`（1536 维，经 acedata 代理），用户不可配置 |
 
 ---
@@ -76,7 +76,7 @@ blog/                          # 工作区根目录
 │   ├── src/
 │   │   ├── api/               # blog（文章 CRUD 接口）/ stats（统计）/ ai（AI 接口）/ client（axios 实例）
 │   │   ├── components/        # 约 30 个组件：AI 面板、认证弹窗、音乐面板、cards/ 首页卡片等
-│   │   ├── composables/       # useAiChat（WS 流式对话）、useCenter、useSize
+│   │   ├── composables/       # useAiChat（WS 流式对话）、usePageMeta（动态 meta / OG / JSON-LD）、useCenter、useSize
 │   │   ├── config/            # site-content.json、card-styles.json、ai-models.ts（模型预设）、本地功能示例数据
 │   │   ├── layout/            # AppLayout.vue（背景、导航、日夜切换、音乐入口、回到顶部）
 │   │   ├── router/            # 路由表与标题设置
@@ -86,12 +86,12 @@ blog/                          # 工作区根目录
 │   │   ├── utils/             # markdown 渲染、auth 存储 / 事件、TinyMCE 配置、article-text（纯文本校验/摘要）、cn、噪声背景
 │   │   └── views/             # Home / BlogList / BlogDetail / BlogEdit / About / ProjectList / Life / Share
 │   ├── public/                # images/、tinymce/（自托管编辑器）
-│   ├── vite.config.ts         # 端口 2026、/api、/media、/ws 代理
+│   ├── vite.config.ts         # 端口 2026、/api、/media、/ws、/sitemap.xml、/robots.txt 代理
 │   └── README.md              # 前端交接文档
 └── blog_terminal/             # 后端
     ├── blog_terminal/
     │   ├── settings.py        # 全部后端配置（数据库 / JWT / CORS / AI_* 见第 5.1 节）
-    │   ├── urls.py            # 根路由：/admin/ 与 /api/
+    │   ├── urls.py            # 根路由：/admin/、/api/ 与 SEO 端点（/sitemap.xml、/robots.txt、/share/blog/<slug>）
     │   └── asgi.py            # ASGI 入口：HTTP + WebSocket（AllowedHostsOriginValidator）
     ├── blog/
     │   ├── models.py          # 12 张表（文章 / 索引任务 / 统计 / 点赞 / AI 配置 / 会话 / 检查点 / 项目 / 生活 / 分享 / 关于，第 5.2 节）
@@ -110,14 +110,18 @@ blog/                          # 工作区根目录
     │   ├── management/commands/run_index_worker.py  # 后台 worker：消费 IndexJob（--once / --sleep）
     │   ├── management/commands/eval_rag.py          # 检索评测集回归（TP/FP/FN/TN；--file / --strict）
     │   ├── ai_rag.py          # RAG 知识库：结构化分块 / 嵌入 / 影子集合 / 混合检索 / 多信号命中判定
-    │   ├── ai_graph.py        # LangGraph 问答编排（query rewrite → 检索 → 生成 / 联网）+ Bing 搜索
+    │   ├── ai_graph.py        # LangGraph 问答编排（query rewrite → 检索 → 生成 / 联网 → 拒答）
+    │   ├── web_search.py      # 联网搜索（Tavily / Serper / Brave API 优先 + Bing 回退 + 缓存 + URL 清洗）
+    │   ├── seo.py             # SEO 端点（/sitemap.xml、/robots.txt、分享预渲染页）
+    │   ├── templates/blog/share_article.html  # 分享预渲染最小 HTML 模板（OG / Twitter Card / JSON-LD）
     │   ├── checkpointer.py    # Django ORM 版 LangGraph Checkpointer（对话记忆）
     │   ├── admin.py           # Admin：文章统计 / 点赞记录
-    │   └── tests/             # 自动化测试包（helpers + auth / articles / index_jobs / ai_config / rag / ws / ai_graph）
+    │   └── tests/             # 自动化测试包（helpers + auth / articles / index_jobs / ai_config / rag / ws / ai_graph / web_search / seo）
     ├── _eval/
     │   └── rag_queries.jsonl  # 检索评测集（8 条命中 + 4 条拒答）
     ├── deploy/
-    │   └── blog-index-worker.service.example  # 索引 worker systemd 服务示例
+    │   ├── blog-index-worker.service.example  # 索引 worker systemd 服务示例
+    │   └── nginx.conf.example                 # Nginx 生产配置示例（TLS / ASGI / WS / SEO 爬虫预渲染）
     └── requirements.txt       # 后端依赖（含 markdown-it-py）
 ```
 
@@ -171,7 +175,7 @@ npm run build      # 类型检查 + 生产构建（产物在 dist/）
 npm run preview    # 本地预览构建产物
 ```
 
-前端无需 `.env` 即可运行：`/api`、`/media`、`/ws` 由 Vite 代理到后端 8080（`VITE_API_BASE_URL` 可覆盖 API 前缀，默认 `/api`；`VITE_DEV_PROXY_TARGET` 可覆盖开发代理目标，默认 `http://127.0.0.1:8080`，`/ws` 自动换算为 `ws://`）；文章、歌单、统计、认证、AI 均来自后端。
+前端无需 `.env` 即可运行：`/api`、`/media`、`/ws`、`/sitemap.xml`、`/robots.txt` 由 Vite 代理到后端 8080（`VITE_API_BASE_URL` 可覆盖 API 前缀，默认 `/api`；`VITE_DEV_PROXY_TARGET` 可覆盖开发代理目标，默认 `http://127.0.0.1:8080`，`/ws` 自动换算为 `ws://`；域名确定后可在 `blog/.env` 设 `VITE_SITE_URL` 提供前端 canonical / OG 绝对地址，未设置输出相对路径）；文章、歌单、统计、认证、AI 均来自后端。
 
 ### 4.5 首次使用 AI 助手
 
@@ -184,11 +188,11 @@ npm run preview    # 本地预览构建产物
 
 ```bash
 cd blog_terminal
-python manage.py test blog.tests -v 2   # 93 项测试：MySQL 测试库自动建删，外部依赖全部 mock（断网可跑）
+python manage.py test blog.tests -v 2   # 119 项测试：MySQL 测试库自动建删，外部依赖全部 mock（断网可跑）
 python manage.py eval_rag               # 检索评测集回归（需 Milvus 与嵌入服务可用）；--strict 有误判则非零退出
 ```
 
-- 后端测试包 `blog_terminal/blog/tests/`：`helpers.py` + `test_auth.py`（注册 / 验证码 / 登录 / 密保 / 改密 / 注销 / 限流）、`test_articles.py`（列表草稿隔离 / CRUD / 统计点赞 / IndexJob 入队）、`test_index_jobs.py`（入队去重 / 认领 / 重试 / worker `--once`）、`test_ai_config.py`（Key 加密打码 / SSRF / 连通性测试权限）、`test_rag.py`（结构化提取分块 / 专名门 / 命中融合 / 嵌入预算 / eval_rag）、`test_ws.py`（ticket / 4401·4402 / 会话归属 / 限流 / 流式帧）、`test_ai_graph.py`（query rewrite / 图节点 / 端到端）；
+- 后端测试包 `blog_terminal/blog/tests/`：`helpers.py` + `test_auth.py`（注册 / 验证码 / 登录 / 密保 / 改密 / 注销 / 限流）、`test_articles.py`（列表草稿隔离 / CRUD / 统计点赞 / IndexJob 入队）、`test_index_jobs.py`（入队去重 / 认领 / 重试 / worker `--once`）、`test_ai_config.py`（Key 加密打码 / SSRF / 连通性测试权限）、`test_rag.py`（结构化提取分块 / 专名门 / 命中融合 / 嵌入预算 / eval_rag）、`test_ws.py`（ticket / 4401·4402 / 会话归属 / 限流 / 流式帧）、`test_ai_graph.py`（query rewrite / 图节点 / 端到端）、`test_web_search.py`（URL 清洗 / 搜索 API 与 Bing 解析 / 回退 / 缓存 / 拒答分级）、`test_seo.py`（sitemap / robots / 分享预渲染页 / XSS 转义）；
 - CI（`.github/workflows/ci.yml`，push / pull_request 触发）：backend job 使用 ubuntu-latest + MySQL 8 service + Python 3.13 运行 `blog.tests`；frontend job 使用 Node 20 执行 `npm ci`、`npm run build`、`npx eslint .`。
 
 ---
@@ -221,6 +225,11 @@ python manage.py eval_rag               # 检索评测集回归（需 Milvus 与
 | `AI_LLM_ALLOWED_HOSTS` | 6 家预置厂商域名 | 大模型接口地址白名单（SSRF 防护，命中直接放行，不解析 DNS） |
 | `AI_LLM_ALLOW_PRIVATE_HOSTS` | 跟随 `DEBUG` | 是否允许接口地址指向内网 / 本机（本地 Ollama）；生产默认禁止并强制 HTTPS |
 | `AI_CONFIG_ENCRYPTION_KEY` | 空（生产必填） | 用户 API Key 加密密钥（Fernet，密文以 `enc:v1:` 前缀落库；`DEBUG=False` 启动校验要求非空；本地开发也需配置后才能保存 / 读取 Key） |
+| `SITE_URL` | 空（按请求 Host 拼装） | 站点对外绝对地址（SEO 用：sitemap / robots / 分享预渲染页），形如 `https://blog.example.com`（不带末尾斜杠）；留空按请求 Host / `X-Forwarded-*` 动态拼装 |
+| `WEB_SEARCH_PROVIDER` | 空（仅 Bing 回退） | 联网搜索 API 厂商：`tavily` / `serper` / `brave`；留空或未配 Key 时走 Bing 回退 |
+| `WEB_SEARCH_API_KEY` | 空 | 对应厂商 API Key（官方搜索 API 优先） |
+| `WEB_SEARCH_FALLBACK_BING` | `True` | API 未配置 / 失败时是否回退 Bing 结果页抓取；`false` 时未命中且无有效结果直接走拒答话术 |
+| `WEB_SEARCH_CACHE_TTL` | `600` | 联网搜索结果缓存秒数（Django cache 键 `web_search:{sha1(规范化 query)}`）；`0` 关闭缓存 |
 
 ### 5.2 数据模型（12 张表）
 
@@ -290,6 +299,14 @@ python manage.py eval_rag               # 检索评测集回归（需 Milvus 与
 | `GET /api/ai/threads/{id}/` | 登录（归属校验） | 会话信息 + 全量消息（从 checkpointer 最新状态回读，含来源） |
 | `DELETE /api/ai/threads/{id}/` | 登录（归属校验） | 删除会话（连同对话记忆数据一并清除） |
 
+**SEO 端点（根路径，不挂载于 `/api/`）**
+
+| 接口 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /sitemap.xml` | 游客 | 站点地图（静态页 `/`、`/blog`、`/about` + 全部已发布文章 `/blog/<slug>`，草稿不出现；`application/xml; charset=utf-8`） |
+| `GET /robots.txt` | 游客 | `User-agent: *` / `Disallow: /admin` / `Disallow: /api/` / `Sitemap: {站点}/sitemap.xml`（`text/plain; charset=utf-8`） |
+| `GET /share/blog/<slug>` | 游客 | 分享预渲染最小 HTML（title / description / canonical / OG / Twitter Card / JSON-LD / 摘要 / 封面 / 「阅读全文」链接）；草稿与不存在返回 404 |
+
 ### 5.4 WebSocket 流式对话协议
 
 - 地址：`ws(s)://<host>/ws/ai/chat/?ticket=<ticket>`（页面为 HTTPS 时自动用 `wss://`）
@@ -307,7 +324,7 @@ python manage.py eval_rag               # 检索评测集回归（需 Milvus 与
 
 ### 5.5 AI 助手：RAG 问答系统（核心）
 
-整体链路：`提问 → query rewrite（多轮才启用）→ 混合检索（向量 + BM25）→ 命中判定 → 命中：基于文章片段生成回答；未命中：先声明「博客中没有找到相应内容」→ Bing 联网搜索 → 基于搜索结果生成回答`。全程流式输出，回答附来源。
+整体链路：`提问 → query rewrite（多轮才启用）→ 混合检索（向量 + BM25）→ 命中判定 → 命中：基于文章片段生成回答；未命中：先声明「博客中没有找到相应内容」→ 联网搜索（API 优先 + Bing 回退 + 缓存 + URL 清洗）→ 基于搜索结果生成回答（无有效结果或信息不足时直接拒答）`。全程流式输出，回答附来源。
 
 #### ① 知识库索引管线（article_text.py / indexing.py / ai_rag.py）
 
@@ -352,16 +369,21 @@ START → rewrite ──▶ retrieve ──(命中)──▶ generate ──▶ 
 
 - `rewrite`：多轮检索前用最近对话把追问改写为可独立检索的问题，写入图状态 `search_query`（仅内部状态，不写入 messages，历史回看不含改写结果）：无历史跳过 LLM（零额外成本）；历史非空但问题长度 ≥15 字且不含指代词（它 / 这个 / 上面 / 继续 / 呢 等）走快速通道跳过；调用 `llm.bind(max_tokens=80).invoke(...)` 非流式，5 秒超时 / 异常 / 空白 / 与原问题相同均回退原问题并记 WARNING；成功记录 `rewrite: 原问题 → 改写后问题`；`retrieve` 与 `web_search` 使用改写问题，生成 / 拒答仍用原问题；
 - `generate`：上下文按 `[片段i]《标题》/ 小节路径（日期 · 标签）\n正文…` 拼装（多标签用顿号、旧字段缺省自动省略）；RAG_SYSTEM 提示词——只依据片段作答、用《标题》形式提及真正参考的文章、忽略无关片段；
-- `no_content`：生成「关于「×」，博客中没有找到相应内容。」前缀；`web_answer` 以该前缀开篇（搜索无结果时返回「联网搜索也暂时没有找到有效信息，你可以换个说法再问我一次。」）；
+- `no_content`：生成「关于「×」，博客中没有找到相应内容。」前缀；`web_answer` 以该前缀开篇（搜索无有效结果时返回「联网搜索也暂时没有找到有效信息，你可以换个说法再问我一次。」，此时 `used_web=true` 且 `sources=[]`，属于三态中的「没有可靠答案」）；
 - 设计取舍：保留固定状态图（而非 create_agent + tools 的自主 Agent），流程可控、行为可测，便于针对检索 / 生成环节分别调优。
 
 #### ④ 来源展示规则（_pick_sources）
 
-`sources` 只包含回答中以《标题》形式**实际引用过**的文章（标题归一化后做子串匹配），避免无关检索片段混入来源链接；回答一篇都没提及时，兜底取向量相似度最高片段所属文章（保证答案有出处可查）。联网分支的来源为 Bing 搜索结果（标题 + 链接）。
+`sources` 只包含回答中以《标题》形式**实际引用过**的文章（标题归一化后做子串匹配），避免无关检索片段混入来源链接；回答一篇都没提及时，兜底取向量相似度最高片段所属文章（保证答案有出处可查）。联网分支的来源仅保留清洗后的 http/https 链接（标题 + 链接，来自搜索 API 或 Bing 回退；`javascript:` / `data:` / 相对路径等非法链接被丢弃）。回答三态：`used_web=false` → 博客答案；`used_web=true` 且 `sources` 非空 → 网页答案；`used_web=true` 且 `sources` 为空 → 没有可靠答案（拒答）。
 
-#### ⑤ 联网搜索
+#### ⑤ 联网搜索（web_search.py）
 
-Bing 网页搜索免 Key 直爬（ddgs 系列在当前网络不可达，故选型 Bing + lxml 解析 `b_algo` 结果块），最多 5 条；仅在知识库未命中时触发，搜索结果仅在本次回答中使用。
+- 入口：`web_search.search(query, max_results=5)`，由 `ai_graph._web_search_node` 调用（搜索词用 `search_query`，多轮改写后的问题）；
+- **API 优先**：配置 `WEB_SEARCH_PROVIDER`（`tavily` / `serper` / `brave`）与 `WEB_SEARCH_API_KEY` 时调用对应官方搜索 API（`WebSearchProvider` 抽象，超时 10s，返回 `[{title, url, snippet}]`）；
+- **Bing 回退**：未配置 Key 或 API 异常且 `WEB_SEARCH_FALLBACK_BING=True`（默认）时回退 Bing 结果页抓取（`requests` + lxml 解析 `li.b_algo`，免 Key；ddgs 系列在当前网络不可达故不再使用）；回退关闭或两路均失败返回 `[]`，不阻塞主流程，异常记 WARNING；
+- **缓存**：Django cache 键 `web_search:{sha1(规范化 query)}`（规范化 = 去首尾空白 + 折叠连续空白 + 小写），TTL `WEB_SEARCH_CACHE_TTL` 默认 600s（0 关闭）；命中不发起外部请求；
+- **URL 清洗**：`sanitize_url` 仅允许 `http/https` 且 host 非空的绝对地址（过滤 `javascript:` / `data:` / 相对路径 / 协议相对 / 含空白），`sanitize_results` 过滤并截断至 5 条；`_web_answer_node` 生成前再次清洗防御；
+- **拒答与分级**：`WEB_SYSTEM` 含「无关或信息不足时直接说明没有找到可靠信息，不要编造；宁可拒答也不要猜测」规则；搜索结果为空或全部清洗失败时不调用大模型，直接返回拒答话术（`used_web=true, sources=[]`）；仅在知识库未命中时触发，最多 5 条，结果仅在本次回答中使用。
 
 #### ⑥ 对话记忆（checkpointer.py）
 
@@ -391,6 +413,73 @@ LangGraph `astream`（`stream_mode=["messages","updates"]`）：仅转发 genera
 - 状态码约定：`400` 参数 / 配置错误（如未配置大模型、邀请码错误、嵌入日预算超限「今日 AI 检索额度已用完，请明天再试」）、`401` 未认证或登录过期、`403` 非博主操作知识库 / 测试全站嵌入模型 / 站点关闭注册、`502` 嵌入 / Milvus / 大模型运行时错误；
 - API Key 加解密：解密失败（如更换 `AI_CONFIG_ENCRYPTION_KEY`）时测试接口返回 `{ ok: false, detail }`、摘要 / 对话 / 流式返回明确中文提示要求重新保存 Key，不阻塞 GET 配置等其他请求；
 - 前端 axios 响应拦截器读取 `detail` 展示；`401` 自动清除登录态并弹登录窗（WebSocket 的 4401 同义处理；4402 票据失效不清登录态，自动重取重连）。
+
+### 5.8 SEO（阶段 A：动态 meta / sitemap / robots / 分享预渲染）
+
+> SPA 的局限：Vue 单页应用的原始 HTML 只有全站 title / description，不执行 JS 的爬虫抓不到文章标题、摘要与正文；完整解决需 SSR/SSG（阶段 B 留档，不在当前范围）。阶段 A 以低成本补齐社交分享卡片、结构化数据与基础收录。
+
+| 能力 | 实现 |
+| --- | --- |
+| 前端动态 meta | `blog/src/composables/usePageMeta.ts`：按页面写入 / 更新 `document.title`、`meta[name=description]`、`og:site_name/title/description/type/url/image`、`twitter:card/title/description/image`、`link[rel=canonical]` 与 `script#page-jsonld`；`SITE_URL` 读取 `VITE_SITE_URL`（去尾斜杠），未设置时 `absoluteSiteUrl` 输出站内相对路径（占位）；`router.afterEach` 先 `resetPageMeta()` 清除上一页动态标签并恢复默认标题 / 描述，再由目标页组件 `usePageMeta` 覆盖（不在 `onUnmounted` 恢复，避免卸载与路由切换竞争） |
+| 页面接入 | `BlogDetailView`（标题 / 摘要 / 封面 / `og:type=article` / canonical `/blog/<slug>` / `BlogPosting` JSON-LD：`headline / description / datePublished / dateModified / author / mainEntityOfPage / 条件 image / keywords`，详情接口暂无更新时间，`dateModified` 暂以发布日期代替）、`BlogListView`（`/blog`）、`AboutView`（`/about`）；`index.html` 补 `og:site_name` |
+| sitemap / robots | 后端 `blog/seo.py` 挂在根路径（`blog_terminal/urls.py`）：`GET /sitemap.xml` 输出静态页 `/`、`/blog`、`/about` 与全部已发布文章 `/blog/<slug>`（草稿不出现，`lastmod` 取 `updated_at` 日期、无则 `date`）；`GET /robots.txt` 输出 `User-agent: *` / `Disallow: /admin` / `Disallow: /api/` / `Sitemap: {站点}/sitemap.xml`；绝对地址优先 `settings.SITE_URL`，未配置时按请求 Host / `X-Forwarded-*` 动态拼装 |
+| 分享预渲染页 | 后端 `GET /share/blog/<slug>` 渲染 `blog/templates/blog/share_article.html` 最小 HTML（title / description / canonical / og:* / twitter:* / JSON-LD / 摘要 / 封面 / 「阅读全文」链接），草稿与不存在返回 404；摘要缺省取正文纯文本截断 150 字 + `…`；无封面时省略 `og:image` / `twitter:image` 且 `twitter:card=summary`；模板变量自动转义，JSON-LD 输出前转义 `<` / `>` / `&` 防 `</script>` 逃逸 |
+| 开发期代理 | `vite.config.ts` 将 `/sitemap.xml`、`/robots.txt` 代理到后端（`VITE_DEV_PROXY_TARGET`） |
+
+**生产 Nginx 配置要点**（完整示例见 `blog_terminal/deploy/nginx.conf.example`，已包含以下片段）：
+
+```nginx
+# 识别不执行 JS 的社交平台 / 搜索引擎爬虫
+map $http_user_agent $seo_prerender_bot {
+    default 0;
+    ~*facebookexternalhit 1;
+    ~*Twitterbot 1;
+    ~*TelegramBot 1;
+    ~*WhatsApp 1;
+    ~*Slackbot 1;
+    ~*Discordbot 1;
+    ~*Baiduspider 1;
+    ~*bingbot 1;
+}
+
+server {
+    # ... 443 server 内补充：
+    location = /sitemap.xml {
+        proxy_pass http://blog_asgi;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+    }
+    location = /robots.txt {
+        proxy_pass http://blog_asgi;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+    }
+    # 爬虫访问文章详情：内部重写到后端分享预渲染页；普通浏览器仍走 SPA
+    location ~ ^/blog/(?<seo_slug>[^/]+)$ {
+        if ($seo_prerender_bot) {
+            rewrite ^ /share/blog/$seo_slug last;
+        }
+        try_files $uri $uri/ /index.html;
+    }
+    location ~ ^/share/blog/[^/]+$ {
+        internal;
+        proxy_pass http://blog_asgi;   # regex location 内不能带 URI，原样透传 /share/blog/<slug>
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+    }
+}
+```
+
+**域名待定项（暂缓，已占位）**：正式域名确定后只需配置后端 `SITE_URL=https://blog.example.com`（`blog_terminal/.env`）与前端构建时 `VITE_SITE_URL=https://blog.example.com`（`blog/.env`），canonical / OG / JSON-LD / sitemap / robots 中的绝对地址即生效，无需改代码；随后在搜索引擎站长平台提交 sitemap 并校验分享预渲染页。阶段 B（SSR / SSG 或动态渲染服务）暂不实施。
 
 ---
 
@@ -438,7 +527,7 @@ OpenAI 兼容 SDK 的 `base_url` 只填根地址（如 `https://api.deepseek.com
 
 **Q6：为什么项目里没有 `.env`？**
 
-`.env` 含凭证且已被 `.gitignore` 忽略，仓库只提供模板 `blog_terminal/.env.example`。前端经 Vite 代理访问 127.0.0.1:8080 无需环境变量；后端本地开发需先 `copy .env.example .env` 并显式写 `DJANGO_DEBUG=true`（`DEBUG` 默认 `False`），配置 `AI_CONFIG_ENCRYPTION_KEY`（用户 API Key 加密密钥，未配置时无法保存 / 读取用户 Key），数据库连接默认走本地 MySQL，AI 嵌入等配置按需在 `blog_terminal/.env` 覆盖（`MYSQL_*` / `MILVUS_*` / `AI_EMBED_*` 等）；注册策略（`ALLOW_REGISTRATION` / `REGISTRATION_INVITE_CODE`）与嵌入日预算（`AI_EMBED_DAILY_BUDGET`）同样可在 `.env` 配置；前端 `.env` 可设 `VITE_API_BASE_URL` / `VITE_DEV_PROXY_TARGET` / `VITE_REGISTRATION_INVITE_REQUIRED`。
+`.env` 含凭证且已被 `.gitignore` 忽略，仓库只提供模板 `blog_terminal/.env.example`。前端经 Vite 代理访问 127.0.0.1:8080 无需环境变量；后端本地开发需先 `copy .env.example .env` 并显式写 `DJANGO_DEBUG=true`（`DEBUG` 默认 `False`），配置 `AI_CONFIG_ENCRYPTION_KEY`（用户 API Key 加密密钥，未配置时无法保存 / 读取用户 Key），数据库连接默认走本地 MySQL，AI 嵌入等配置按需在 `blog_terminal/.env` 覆盖（`MYSQL_*` / `MILVUS_*` / `AI_EMBED_*` 等）；注册策略（`ALLOW_REGISTRATION` / `REGISTRATION_INVITE_CODE`）与嵌入日预算（`AI_EMBED_DAILY_BUDGET`）同样可在 `.env` 配置；联网搜索（`WEB_SEARCH_PROVIDER` / `WEB_SEARCH_API_KEY` / `WEB_SEARCH_FALLBACK_BING` / `WEB_SEARCH_CACHE_TTL`）与 SEO 站点地址（`SITE_URL`）也在 `blog_terminal/.env` 配置；前端 `.env` 可设 `VITE_API_BASE_URL` / `VITE_DEV_PROXY_TARGET` / `VITE_REGISTRATION_INVITE_REQUIRED` / `VITE_SITE_URL`（域名确定后填站点地址，未设置时 canonical / OG 输出相对路径）。
 
 **Q7：文章内容在哪里改？写文章发布的内容会丢失吗？**
 
@@ -450,14 +539,17 @@ OpenAI 兼容 SDK 的 `base_url` 只填根地址（如 `https://api.deepseek.com
 2. 反向代理 `/api` 与 `/ws` 到 ASGI 服务（WS 需保留 `Upgrade` / `Connection` 头）；
 3. 后端 `.env` 保持 `DJANGO_DEBUG=false`（默认值），配置随机长字符串 `DJANGO_SECRET_KEY`（≥32 位且不能以 `django-insecure` 开头）、`AI_CONFIG_ENCRYPTION_KEY` 与 `AI_EMBED_API_KEY`——`DEBUG=False` 启动时会做生产配置校验，缺项直接拒绝启动并给出中文原因；从旧版本升级时先配好 `AI_CONFIG_ENCRYPTION_KEY` 再执行 `python manage.py migrate`（迁移 0012 会把 `ai_config` 存量明文 Key 加密，执行前建议备份该表；更换该密钥后旧密文无法解开，用户需在 AI 设置中重新保存 Key）；域名相关项 `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` / `DJANGO_SECURE_COOKIES` 仍须按实际域名手工收紧；多进程 ASGI 部署时设 `CHANNEL_LAYER_BACKEND=redis` 并配置 `CHANNEL_REDIS_URL`（需安装 channels-redis）。公开部署还建议按额度设置 `AI_EMBED_DAILY_BUDGET`，并按需关闭注册（`ALLOW_REGISTRATION=false`）或启用 `REGISTRATION_INVITE_CODE`（前端同步设 `VITE_REGISTRATION_INVITE_REQUIRED=true` 显示邀请码输入框）。
 4. AI 知识库索引依赖后台 worker：部署后端后先执行 `python manage.py migrate`（含 `0013_indexjob`），再按 `blog_terminal/deploy/blog-index-worker.service.example` 配置并启动 `python manage.py run_index_worker`（或 systemd timer / cron 定时 `--once`）；需安装新依赖 `markdown-it-py>=3.0`（`pip install -r requirements.txt`）；从旧版本升级时，首次启动后由博主在 AI 设置点击一次「重建知识库」把旧版集合升级为新 schema（版本化影子集合 + 稳定主键 + 元数据字段）。
+5. SEO：参考 `blog_terminal/deploy/nginx.conf.example` 与 5.8 节配置 Nginx（`/sitemap.xml`、`/robots.txt` 反代后端；爬虫 UA 访问 `/blog/<slug>` 内部重写到分享预渲染页 `/share/blog/<slug>`，普通浏览器仍走 SPA）；正式域名确定后配置后端 `SITE_URL` 与前端构建变量 `VITE_SITE_URL`，即可让 canonical / OG / JSON-LD / sitemap / robots 输出绝对地址（无需改代码）；联网搜索如需官方 API 则配置 `WEB_SEARCH_PROVIDER` + `WEB_SEARCH_API_KEY`（不配则回退 Bing 结果页抓取）。
 
 ---
 
 ## 8. 已知限制与后续方向
 
-- 后端已配置自动化测试（`blog/tests/` 93 项，外部依赖全部 mock，断网可跑）与 GitHub Actions CI（`.github/workflows/ci.yml`：backend job 跑 `manage.py test blog.tests -v 2`，frontend job 跑 `npm run build` + `npx eslint .`）；前端仍无单测。检索阈值 / 融合参数调优请用 `python manage.py eval_rag` 回归评测集（需 Milvus 与嵌入服务可用）；
+- 后端已配置自动化测试（`blog/tests/` 119 项，外部依赖全部 mock，断网可跑）与 GitHub Actions CI（`.github/workflows/ci.yml`：backend job 跑 `manage.py test blog.tests -v 2`，frontend job 跑 `npm run build` + `npx eslint .`）；前端仍无单测。检索阈值 / 融合参数调优请用 `python manage.py eval_rag` 回归评测集（需 Milvus 与嵌入服务可用）；
 - AI 知识库同步依赖后台 worker 常驻（或定时 `--once` 任务），worker 未运行时新发布 / 修改的文章要等 worker 启动后才进入向量库；
 - 嵌入日预算默认 0（不限），公开部署建议按额度设置 `AI_EMBED_DAILY_BUDGET`，并按运营需要设置 `ALLOW_REGISTRATION=false` 或 `REGISTRATION_INVITE_CODE`；
 - 安全默认值已收紧（`DEBUG` 默认 `False`，`DEBUG=False` 时对 `DJANGO_SECRET_KEY` / `AI_CONFIG_ENCRYPTION_KEY` / `AI_EMBED_API_KEY` 做启动校验），但域名相关的 `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` / `DJANGO_SECURE_COOKIES` 暂缓纳入启动校验，生产部署仍须按 FAQ Q8 手工收紧；
 - 通道层默认单进程内存实现（memory），多 worker 部署需切换 redis 通道层；
-- 文章列表搜索为数据库 LIKE 匹配（标题 / 摘要 / slug），文章量级增大后可考虑全文索引或搜索引擎。
+- 文章列表搜索为数据库 LIKE 匹配（标题 / 摘要 / slug），文章量级增大后可考虑全文索引或搜索引擎；
+- 联网搜索未配置 API Key 时仅回退 Bing 结果页抓取（受 Bing 改版 / 验证码影响），生产建议配置 `WEB_SEARCH_PROVIDER` + `WEB_SEARCH_API_KEY`；
+- SEO 为阶段 A（动态 meta / sitemap / robots / 分享预渲染页），未做 SSR/SSG；不执行 JS 的爬虫仅在 `/blog/<slug>` 由 Nginx 按 UA 重写到预渲染页；绝对地址需域名确定后填 `SITE_URL` / `VITE_SITE_URL`。

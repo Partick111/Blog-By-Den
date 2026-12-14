@@ -8,8 +8,8 @@
 1. retrieve   ：混合检索博客知识库（BM25 + 向量，RRF 融合）；
 2. 命中阈值    ：generate   —— 基于博客文章片段生成回答（sources=博客文章）；
    未命中阈值  ：no_content —— 先表述「博客中没有找到相应内容」；
-                web_search —— Bing 联网搜索；
-                web_answer —— 结合搜索结果生成回答（sources=网页）。
+                web_search —— 联网搜索（API 优先 + Bing 回退 + 缓存 + URL 清洗，见 web_search.py）；
+                web_answer —— 结合搜索结果生成回答（sources=网页；无有效结果时直接拒答）。
 
 对话记忆（LangGraph Checkpointer + Django ORM，见 checkpointer.py）：
 - 图状态中的 messages（对话消息列表）按 thread_id 持久化到数据库；
@@ -25,7 +25,6 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from typing import Annotated, TypedDict
 
 import httpx
-import requests
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from langchain_core.messages import (
@@ -38,26 +37,14 @@ from langchain_core.messages import (
 from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
-from lxml import html as lxml_html
 
-from . import ai_rag
+from . import ai_rag, web_search
 from .checkpointer import get_checkpointer
 from .crypto import SecretCryptoError
 from .models import AIConfig, Article, ChatThread
 from .url_safety import validate_llm_base_url
 
 logger = logging.getLogger(__name__)
-
-# Bing 网页搜索（免 key，国内可直连；duckduckgo 系在当前网络环境不可达）
-BING_SEARCH_URL = "https://www.bing.com/search"
-WEB_MAX_RESULTS = 5
-_BING_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    ),
-    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-}
 
 # 对话历史注入条数上限（不含系统提示）
 HISTORY_LIMIT = 6
@@ -90,7 +77,8 @@ WEB_SYSTEM = """你是这个博客网站的 AI 助手。访客的问题在博客
 要求：
 1. 用简体中文回答，简洁清晰，控制在 400 字内；
 2. 仅依据搜索结果作答，不确定的信息要说明「搜索结果中未明确」；
-3. 回答自然流畅，不要逐条罗列原始链接（参考链接由界面单独展示）。"""
+3. 回答自然流畅，不要逐条罗列原始链接（参考链接由界面单独展示）；
+4. 若搜索结果与问题无关或信息不足以回答，直接说明没有找到可靠信息，不要编造；宁可拒答也不要猜测。"""
 
 
 class QAState(TypedDict, total=False):
@@ -139,36 +127,6 @@ def make_llm(base_url: str, model: str, api_key: str, timeout: int = 60) -> Chat
         )
     except Exception as e:  # noqa: BLE001
         raise ai_rag.RAGError(f"大模型初始化失败：{e}") from e
-
-
-# ---------------- 联网搜索（Bing 网页解析） ----------------
-
-def bing_search(query: str, max_results: int = WEB_MAX_RESULTS) -> list[dict]:
-    """Bing 网页搜索：解析 b_algo 结果块 → [{title, url, snippet}]"""
-    resp = requests.get(
-        BING_SEARCH_URL,
-        params={"q": query, "setlang": "zh-hans", "mkt": "zh-CN"},
-        headers=_BING_HEADERS,
-        timeout=10,
-    )
-    resp.raise_for_status()
-    tree = lxml_html.fromstring(resp.text)
-    results: list[dict] = []
-    for node in tree.xpath('//li[contains(@class,"b_algo")]'):
-        if len(results) >= max_results:
-            break
-        link = node.xpath(".//h2/a")
-        if not link:
-            continue
-        snippet = node.xpath(".//p")
-        results.append(
-            {
-                "title": link[0].text_content().strip(),
-                "url": link[0].get("href") or "",
-                "snippet": snippet[0].text_content().strip() if snippet else "",
-            }
-        )
-    return results
 
 
 # ---------------- 工具函数 ----------------
@@ -415,20 +373,24 @@ def _no_content_node(state: QAState) -> dict:
 
 def _web_search_node(state: QAState) -> dict:
     try:
-        results = bing_search(_search_query(state))
+        results = web_search.search(_search_query(state))
     except Exception as e:  # noqa: BLE001
-        logger.warning("Bing 联网搜索失败：%s", e)
+        logger.warning("联网搜索失败：%s", e)
         results = []
     return {"web_results": results}
 
 
 def _web_answer_node(llm: ChatOpenAI):
-    """结合联网搜索结果生成回答（sources=网页；回答以「博客没有相应内容」表述开头）"""
+    """结合联网搜索结果生成回答（sources=网页；回答以「博客没有相应内容」表述开头）
+
+    对 web_results 再做一次 URL 清洗（防止绕过搜索入口写入非法链接），
+    清洗后全部无效时同样走拒答话术（sources 为空）。
+    """
 
     def web_answer(state: QAState) -> dict:
         question = _current_question(state)
         notice = state.get("notice") or "博客中没有找到相应内容。"
-        results = state.get("web_results") or []
+        results = web_search.sanitize_results(state.get("web_results") or [])
         if not results:
             answer = f"{notice}联网搜索也暂时没有找到有效信息，你可以换个说法再问我一次。"
             return {

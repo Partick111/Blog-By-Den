@@ -14,7 +14,14 @@
 #        DJANGO_ALLOWED_HOSTS=blog.example.com
 #        DJANGO_CSRF_TRUSTED_ORIGINS=https://blog.example.com
 #        CORS_ALLOWED_ORIGINS=https://blog.example.com
+#        SITE_URL=https://blog.example.com    （SEO 绝对地址；前端构建同步设 VITE_SITE_URL）
 #   5. nginx -t && nginx -s reload
+#
+# SEO（第 11 项阶段 A）：
+#   /sitemap.xml、/robots.txt 反代到 Django 后端；
+#   /blog/<slug> 对不执行 JS 的社交 / 搜索爬虫按 UA 内部重写到
+#   /share/blog/<slug> 分享预渲染页（后端模板输出 OG / Twitter Card / JSON-LD），
+#   普通浏览器仍走 SPA 的 index.html。
 #
 # 前端代码无需改动：composables/useAiChat.ts 按 location.protocol 自适应
 # （https 页面自动使用 wss://，并复用当前域名路径 /ws/ai/chat/）。
@@ -23,6 +30,20 @@
 upstream blog_asgi {
     server 127.0.0.1:8080;
     keepalive 16;
+}
+
+# SEO 分享预渲染：识别不执行 JS 的社交平台 / 搜索引擎爬虫
+# （命中时 /blog/<slug> 内部重写到后端 /share/blog/<slug>）
+map $http_user_agent $seo_prerender_bot {
+    default 0;
+    ~*facebookexternalhit 1;
+    ~*Twitterbot 1;
+    ~*TelegramBot 1;
+    ~*WhatsApp 1;
+    ~*Slackbot 1;
+    ~*Discordbot 1;
+    ~*Baiduspider 1;
+    ~*bingbot 1;
 }
 
 # HTTP：统一跳转到 HTTPS（避免 ws:// 明文链路被浏览器拦截）
@@ -55,6 +76,48 @@ server {
     # 前端 SPA：静态资源命中即返回，其余回退 index.html（history 路由）
     location / {
         try_files $uri $uri/ /index.html;
+    }
+
+    # SEO：站点地图与 robots.txt 由 Django 动态生成（随文章发布实时变化）
+    location = /sitemap.xml {
+        proxy_pass         http://blog_asgi;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_set_header   X-Forwarded-Host  $host;
+    }
+
+    location = /robots.txt {
+        proxy_pass         http://blog_asgi;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_set_header   X-Forwarded-Host  $host;
+    }
+
+    # 文章详情：爬虫 UA 内部重写到分享预渲染页，普通浏览器仍走 SPA（index.html）
+    location ~ ^/blog/(?<seo_slug>[^/]+)$ {
+        if ($seo_prerender_bot) {
+            rewrite ^ /share/blog/$seo_slug last;
+        }
+        try_files $uri $uri/ /index.html;
+    }
+
+    # SEO 分享预渲染页（仅内部重写可达，禁止外部直接访问）
+    # 注意：regex location 的 proxy_pass 不能带 URI，原样透传 /share/blog/<slug> 与 Django 路由一致
+    location ~ ^/share/blog/[^/]+$ {
+        internal;
+        proxy_pass         http://blog_asgi;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_set_header   X-Forwarded-Host  $host;
     }
 
     # REST API（认证 / 文章 / 统计 / AI / 音乐）

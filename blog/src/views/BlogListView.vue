@@ -5,7 +5,15 @@ import BlogArticleRow from '@/components/BlogArticleRow.vue'
 import { getBlogIndex } from '@/api/blog'
 import { fetchArticleStatsBatch } from '@/api/stats'
 import { useReadArticlesStore } from '@/stores/read-articles'
+import { usePageMeta } from '@/composables/usePageMeta'
 import type { BlogIndexItem } from '@/types/blog'
+
+usePageMeta({
+  title: '文章',
+  description: 'Patrick 的博客文章列表：全栈开发、AI 应用实践与视频剪辑的学习笔记。',
+  type: 'website',
+  url: '/blog'
+})
 
 const items = ref<BlogIndexItem[]>([])
 const loading = ref(true)
