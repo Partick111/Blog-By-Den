@@ -14,11 +14,21 @@ import BeianCard from '@/components/cards/BeianCard.vue'
 import AIChatEntry from '@/components/AIChatEntry.vue'
 import ArtWallModal from '@/components/ArtWallModal.vue'
 import { Images } from 'lucide-vue-next'
+import { DEFAULT_DESCRIPTION, usePageMeta } from '@/composables/usePageMeta'
 import { useCenter } from '@/composables/useCenter'
 import { useSize } from '@/composables/useSize'
 import { useConfigStore } from '@/stores/config'
 import { useArtStore } from '@/stores/art'
 import { CARD_SPACING } from '@/consts'
+
+/** 动态 SEO 元信息：首页标题 / 描述 / Open Graph / Twitter Card / canonical */
+usePageMeta({
+  title: '首页',
+  description: DEFAULT_DESCRIPTION,
+  image: '/images/logo.png',
+  type: 'website',
+  url: '/'
+})
 
 const center = useCenter()
 const { maxSM } = useSize()
