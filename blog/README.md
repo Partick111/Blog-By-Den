@@ -322,7 +322,7 @@ SPA 的原始 HTML 只有全站 title / description，不执行 JS 的爬虫抓�
 说明与约束：
 
 - 初始化配置另含 `promotion: false`、`branding: false`、`menubar: false`、`height: 340`（文章编辑页 480、关于页 320），以及工具栏项（撤销/重做、段落、加粗/斜体/下划线、有序/无序列表、链接、图片、表格、源码、预览）。
-- 正文根块固定为 `<p>` 且 `<div>` 被列为非法元素（`forced_root_block: 'p'`、`invalid_elements: 'div'`）：网页 / Word 粘贴带入的多层 `div` 包裹会在载入旧草稿与粘贴时自动拆平为段落，避免状态栏路径出现一长串 `div > div > ...` 且回车只在最深层继续套块。
+- 正文根块固定为 `<p>` 且 `<div>` 被列为非法元素（`forced_root_block: 'p'`、`invalid_elements: 'div'`）：载入旧草稿前与粘贴预处理（`preparePastedHtml`）会将多层 `div` 包裹拆平为段落，并把 `div` 上的颜色 / 字号 / 对齐 / 背景等展示样式下传给子块或转换后的 `<p>`，既不丢样式也避免状态栏路径出现一长串 `div > div > ...`；粘贴只剥离 Word 特征（`mso-*`、字体、命名颜色），保留作者设置的 hex / rgb 颜色与 px 字号。
 - 编辑器界面文案随发行包自带，切换语言需另行引入对应语言包。
 - 升级 TinyMCE 时，直接用新版本发行包替换 `public/tinymce/` 目录，并同步 `package.json` 中 `tinymce` 与 `@tinymce/tinymce-vue` 的版本。
 - `license_key: 'gpl'` 对应 GPL 授权，用于避免未注册域名的授权提示；如需商业授权，请替换为自有 Key。

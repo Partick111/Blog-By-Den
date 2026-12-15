@@ -1,43 +1,41 @@
 /**
- * 富文本粘贴残留样式清理（两档策略）。
+ * 富文本粘贴残留样式清理与 div 包裹拆平（编辑器 / 渲染端共用）。
  *
  * 背景：从 Word / 网页复制内容（尤其是代码）粘贴进 TinyMCE 时，
- * 会带上大量内联视觉样式（mso-* 前缀、宋体等字体、color:blue 之类的颜色、
- * 段落背景）。这些深色文字在夜间主题的深色卡片上几乎不可读。
+ * 会带上大量内联视觉样式（mso-* 前缀、宋体等字体、color:blue 之类的命名颜色）
+ * 与多层 div 包裹。Word 的深色命名文字在夜间主题的深色卡片上几乎不可读，
+ * 多层 div 又会污染编辑器结构（状态栏出现 div > div > ...，回车只在最深层套块）。
  *
- * 两档策略（见 docs/需求文档-编辑器增强与草稿功能.md 2.4）：
- * - 激进（stripWordPasteStyles*）：粘贴入口使用，剥掉全部颜色 / 字号 / 字体 / 背景，
- *   粘贴是污染的主要来源；
- * - 温和（stripWordArtifacts*）：渲染端使用，只剥 Word 特征（mso-*、字体、
- *   CSS 命名颜色如 color:blue / windowtext），保留用户通过编辑器
- *   「字体颜色 / 字号」按钮主动设置的 hex / rgb 颜色与 px 字号。
+ * 策略（见 docs/需求文档-编辑器增强与草稿功能.md 2.4）：
+ * - 清理统一用温和档（stripWordArtifacts*）：只剥 Word 特征（mso-*、字体、
+ *   CSS 命名颜色如 color:blue / windowtext），保留 hex / rgb 颜色、px 字号、
+ *   背景、对齐等作者主动设置的样式；
+ * - 编辑器入口再用 flattenDivWrappers* 拆平 div 包裹：把 div 上的展示样式
+ *   下传给子块 / 转成的 <p>，既消除多层 div 嵌套又不丢样式。
  */
 
-/** 两档都剥离：mso-* 专有样式与字体声明（Word 粘贴标志，非站内排版体系） */
+/** 统一剥离：mso-* 专有样式与字体声明（Word 粘贴标志，非站内排版体系） */
 const ALWAYS_STRIP_RE = /^(mso-|font-family\s*:)/i
 
-/** 仅激进档剥离：字号 / 颜色 / 背景（粘贴入口全部剥） */
-const AGGRESSIVE_STRIP_RE = /^(font-size\s*:|color\s*:|background)/i
-
-/** 颜色 / 背景声明（温和档据此判断值是否为命名颜色） */
+/** 颜色 / 背景声明（据此判断值是否为命名颜色） */
 const COLOR_DECL_RE = /^(?:color|background(?:-color)?)\s*:\s*(.*)$/i
 
-/** 规范颜色值（hex / rgb / hsl / 变量 / 透明 / 继承 / 图片）——温和档保留 */
-const REGULAR_COLOR_VALUE_RE = /^(#|rgba?\(|hsla?\(|var\(|transparent\b|inherit\b|currentcolor\b|url\()/i
+/** 规范颜色值（hex / rgb / hsl / 变量 / 透明 / 继承 / 图片）——予以保留 */
+const REGULAR_COLOR_VALUE_RE =
+  /^(#|rgba?\(|hsla?\(|var\(|transparent\b|inherit\b|currentcolor\b|url\()/i
 
 /** Word 粘贴附带的类名（MsoNormal 等、及 a0/a1 这类无法对应任何样式的序号类） */
 const WORD_CLASS_RE = /^(Mso|a\d+)/i
 
-/** 拆解 style 属性并按档位过滤声明；返回保留下来的声明串 */
-function filterStyle(style: string, aggressive: boolean): string {
+/** 拆解 style 属性并过滤声明；返回保留下来的声明串 */
+function filterStyle(style: string): string {
   return style
     .split(';')
     .map(s => s.trim())
     .filter(s => {
       if (!s) return false
       if (ALWAYS_STRIP_RE.test(s)) return false
-      if (aggressive) return !AGGRESSIVE_STRIP_RE.test(s)
-      // 温和档：仅剥离「命名颜色」（Word 的 color:blue / background:yellow / windowtext 等）
+      // 仅剥离「命名颜色」（Word 的 color:blue / background:yellow / windowtext 等）
       const colorDecl = s.match(COLOR_DECL_RE)
       if (colorDecl && !REGULAR_COLOR_VALUE_RE.test(colorDecl[1].trim())) return false
       return true
@@ -45,10 +43,10 @@ function filterStyle(style: string, aggressive: boolean): string {
     .join('; ')
 }
 
-/** 清理某个 DOM 子树内的粘贴残留样式（aggressive=true 为粘贴入口档） */
-function cleanPasteStylesIn(root: ParentNode, aggressive: boolean): void {
+/** 清理某个 DOM 子树内的粘贴残留样式 */
+function cleanPasteStylesIn(root: ParentNode): void {
   root.querySelectorAll('[style]').forEach(el => {
-    const kept = filterStyle(el.getAttribute('style') || '', aggressive)
+    const kept = filterStyle(el.getAttribute('style') || '')
     if (kept) el.setAttribute('style', kept)
     else el.removeAttribute('style')
   })
@@ -59,21 +57,188 @@ function cleanPasteStylesIn(root: ParentNode, aggressive: boolean): void {
   })
 }
 
-/** 激进清理（粘贴入口）：剥掉全部内联视觉样式（字体 / 字号 / 颜色 / 背景 / mso-*） */
-export function stripWordPasteStylesIn(root: ParentNode): void {
-  cleanPasteStylesIn(root, true)
+/** 温和清理：只剥 Word 特征（mso-* / 字体 / 命名颜色），保留主动设置的颜色与字号 */
+export function stripWordArtifactsIn(root: ParentNode): void {
+  cleanPasteStylesIn(root)
 }
 
-/** 激进清理一段 HTML 字符串（粘贴入口用） */
-export function stripWordPasteStyles(html: string): string {
+/* ==================== div 包裹拆平（保留展示样式） ==================== */
+
+/** 块级标签：div 含这些后代时按容器逐块拆开，否则整块转为 <p> */
+const BLOCK_TAGS = new Set([
+  'ADDRESS',
+  'ARTICLE',
+  'ASIDE',
+  'BLOCKQUOTE',
+  'DD',
+  'DETAILS',
+  'DIALOG',
+  'DIV',
+  'DL',
+  'DT',
+  'FIELDSET',
+  'FIGCAPTION',
+  'FIGURE',
+  'FOOTER',
+  'FORM',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'HEADER',
+  'HGROUP',
+  'HR',
+  'LI',
+  'MAIN',
+  'NAV',
+  'OL',
+  'P',
+  'PRE',
+  'SECTION',
+  'TABLE',
+  'UL'
+])
+const BLOCK_SELECTOR = Array.from(BLOCK_TAGS, tag => tag.toLowerCase()).join(',')
+
+/** 拆平 div 时可向子块传递的展示类样式（字体 / 颜色 / 对齐 / 背景等） */
+const PROPAGATE_STYLE_PROPS = new Set([
+  'background',
+  'background-color',
+  'color',
+  'font-family',
+  'font-size',
+  'font-style',
+  'font-variant',
+  'font-weight',
+  'letter-spacing',
+  'line-height',
+  'text-align',
+  'text-decoration',
+  'text-indent',
+  'white-space'
+])
+
+type StyleDecl = [prop: string, value: string, priority: string]
+
+/** 将 align 属性折算为 text-align 内联样式（<div align="center"> 等旧式写法） */
+function absorbAlign(el: HTMLElement): void {
+  const align = el.getAttribute('align')
+  if (!align) return
+  if (!el.style.getPropertyValue('text-align')) el.style.setProperty('text-align', align)
+  el.removeAttribute('align')
+}
+
+/** 提取可向子块传递的样式声明 */
+function extractPropagatedStyles(el: HTMLElement): StyleDecl[] {
+  const out: StyleDecl[] = []
+  for (let i = 0; i < el.style.length; i++) {
+    const prop = el.style[i]
+    if (!PROPAGATE_STYLE_PROPS.has(prop)) continue
+    out.push([prop, el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)])
+  }
+  return out
+}
+
+/** 合并父级样式到子块：子块已有声明优先（就近覆盖外层） */
+function mergeStyles(child: HTMLElement, styles: StyleDecl[]): void {
+  for (const [prop, value, priority] of styles) {
+    if (prop === 'background') {
+      if (
+        child.style.getPropertyValue('background') ||
+        child.style.getPropertyValue('background-color')
+      ) {
+        continue
+      }
+    } else if (prop === 'background-color' && child.style.getPropertyValue('background')) {
+      continue
+    }
+    if (child.style.getPropertyValue(prop)) continue
+    child.style.setProperty(prop, value, priority)
+  }
+}
+
+function isBlockElement(node: Node): node is HTMLElement {
+  return node.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.has((node as HTMLElement).tagName)
+}
+
+function hasBlockDescendant(el: Element): boolean {
+  return el.querySelector(BLOCK_SELECTOR) !== null
+}
+
+/** 叶子 div（内部只有文本 / 内联元素）整块转为 <p>，保留全部属性与样式 */
+function convertLeafDivToParagraph(div: HTMLElement): void {
+  absorbAlign(div)
+  const p = document.createElement('p')
+  for (const attr of Array.from(div.attributes)) p.setAttribute(attr.name, attr.value)
+  while (div.firstChild) p.appendChild(div.firstChild)
+  div.replaceWith(p)
+}
+
+/** 容器 div（内部含块级元素）拆开：块级子元素继承展示样式，散落的内联内容包成 <p> */
+function unwrapContainerDiv(div: HTMLElement): void {
+  absorbAlign(div)
+  const parent = div.parentNode
+  if (!parent) return
+  const styles = extractPropagatedStyles(div)
+  const fragment = document.createDocumentFragment()
+  let run: Node[] = []
+  const flushInlineRun = () => {
+    if (!run.length) return
+    const hasContent = run.some(
+      node => node.nodeType === Node.ELEMENT_NODE || (node.textContent || '').trim() !== ''
+    )
+    if (hasContent) {
+      const p = document.createElement('p')
+      mergeStyles(p, styles)
+      run.forEach(node => p.appendChild(node))
+      fragment.appendChild(p)
+    }
+    run = []
+  }
+  for (const child of Array.from(div.childNodes)) {
+    if (isBlockElement(child)) {
+      flushInlineRun()
+      // 子块自身的 align 先落成内联样式，避免被外层下传的 text-align 覆盖
+      absorbAlign(child)
+      mergeStyles(child, styles)
+      fragment.appendChild(child)
+    } else if (child.nodeType === Node.ELEMENT_NODE && hasBlockDescendant(child as Element)) {
+      // 行内标签里混入块级（罕见）：原样移出，避免把块级塞进 <p>
+      flushInlineRun()
+      fragment.appendChild(child)
+    } else {
+      run.push(child)
+    }
+  }
+  flushInlineRun()
+  parent.replaceChild(fragment, div)
+}
+
+/** 拆平子树内所有 div 包裹（保留 div 上的展示样式，下传给子块 / <p>） */
+export function flattenDivWrappersIn(root: ParentNode): void {
+  root.querySelectorAll('div').forEach(div => {
+    if (div.closest('pre, code')) return
+    if (hasBlockDescendant(div)) unwrapContainerDiv(div)
+    else convertLeafDivToParagraph(div)
+  })
+}
+
+/** 拆平一段 HTML 中的 div 包裹（编辑器载入旧草稿用） */
+export function flattenDivWrappers(html: string): string {
+  if (!/<div[\s/>]/i.test(html)) return html
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  stripWordPasteStylesIn(doc.body)
+  flattenDivWrappersIn(doc.body)
   return doc.body.innerHTML
 }
 
-/** 温和清理（渲染端）：只剥 Word 特征（mso-* / 字体 / 命名颜色），保留主动设置的颜色与字号 */
-export function stripWordArtifactsIn(root: ParentNode): void {
-  cleanPasteStylesIn(root, false)
+/** 编辑器粘贴入口：温和剥离 Word 特征 + 拆平 div 包裹（保留颜色 / 字号 / 对齐等样式） */
+export function preparePastedHtml(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  stripWordArtifactsIn(doc.body)
+  flattenDivWrappersIn(doc.body)
+  return doc.body.innerHTML
 }
 
 /* ==================== 内联颜色亮度自适应（渲染端） ==================== */
@@ -88,7 +253,11 @@ const LIGHT_INK_YIQ = 215
 let colorCtx: CanvasRenderingContext2D | null = null
 function normalizeCssColor(value: string): [number, number, number] | null {
   const trimmed = value.trim()
-  if (!trimmed || trimmed.startsWith('var(') || /^(transparent|inherit|currentcolor)$/i.test(trimmed)) {
+  if (
+    !trimmed ||
+    trimmed.startsWith('var(') ||
+    /^(transparent|inherit|currentcolor)$/i.test(trimmed)
+  ) {
     return null
   }
   if (!colorCtx) colorCtx = document.createElement('canvas').getContext('2d')

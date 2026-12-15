@@ -7,6 +7,7 @@ import { summarizeArticle } from '@/api/ai'
 import { getBlogDetail, getCategories, updateArticle, uploadArticleImage } from '@/api/blog'
 import { apiErrorMessage } from '@/api/client'
 import { htmlToPlainText } from '@/utils/article-text'
+import { flattenDivWrappers } from '@/utils/html-clean'
 import { useAuthStore } from '@/stores/auth'
 import { makeTinyMceInit } from '@/utils/tinymce'
 import { markdownToBasicHtml } from '@/utils/markdown'
@@ -76,11 +77,12 @@ onMounted(async () => {
     date.value = detail.config?.date || ''
     cover.value = detail.config?.cover || ''
     summary.value = detail.config?.summary || ''
-    // 编辑页统一用富文本：Markdown 正文先轻量转为 HTML；富文本直接载入原始 HTML
+    // 编辑页统一用富文本：Markdown 正文先轻量转为 HTML；富文本直接载入原始 HTML，
+    // 并拆平旧草稿可能残留的多层 div 包裹（保留 div 上的展示样式）
     content.value =
       detail.format === 'markdown' && typeof detail.raw === 'string'
-        ? await markdownToBasicHtml(detail.raw)
-        : detail.raw || detail.html
+        ? flattenDivWrappers(await markdownToBasicHtml(detail.raw))
+        : flattenDivWrappers(detail.raw || detail.html)
   } catch (e) {
     loadError.value = apiErrorMessage(e, '文章加载失败')
   } finally {

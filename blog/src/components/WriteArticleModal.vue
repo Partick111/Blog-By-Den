@@ -5,6 +5,7 @@ import { ImagePlus, Loader2, Sparkles, X } from 'lucide-vue-next'
 import { summarizeArticle } from '@/api/ai'
 import { createArticle, getCategories, updateArticle, uploadArticleImage } from '@/api/blog'
 import { htmlToPlainText } from '@/utils/article-text'
+import { flattenDivWrappers } from '@/utils/html-clean'
 import { useAuthStore } from '@/stores/auth'
 import { makeTinyMceInit } from '@/utils/tinymce'
 import type { BlogPost, Category } from '@/types/blog'
@@ -105,7 +106,10 @@ watch(visible, isOpen => {
     category.value = props.editPost.config?.categories?.[0] ?? ''
     cover.value = props.editPost.config?.cover ?? ''
     summary.value = props.editPost.config?.summary ?? ''
-    content.value = props.editPost.raw ?? props.editPost.html ?? ''
+    const rawContent = props.editPost.raw ?? props.editPost.html ?? ''
+    // 旧草稿可能残留多层 div 包裹：载入编辑器前拆平为 <p> 并保留样式
+    content.value =
+      props.editPost.format === 'markdown' ? rawContent : flattenDivWrappers(rawContent)
   }
 })
 

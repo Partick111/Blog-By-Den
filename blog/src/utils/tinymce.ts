@@ -12,7 +12,7 @@
  * 引用块等与发布后的阅读效果一致；预览（preview 插件）也套用同一份样式。
  */
 import { uploadArticleImage } from '@/api/blog'
-import { stripWordPasteStyles } from '@/utils/html-clean'
+import { preparePastedHtml } from '@/utils/html-clean'
 import articleCss from '@/styles/article.css?raw'
 
 /** TinyMCE 图片 blob 的最小子集（本文件 handler 只需这两个方法） */
@@ -42,9 +42,9 @@ export function makeTinyMceInit(height = 340, placeholder = '在这里写下文�
     height,
     menubar: false,
     statusbar: true,
-    // 根块统一为 <p>，并禁止 <div> 进入正文：网页 / Word 富文本粘贴常带多层 div 包裹，
-    // TinyMCE 默认允许 div 会原样保留（状态栏显示 div > div > ...，回车只在最深层继续套块）；
-    // 设为非法元素后，载入旧草稿与粘贴时多层 div 包裹会被自动拆平为正常段落
+    // 根块统一为 <p>，并禁止 <div> 进入正文：编辑器载入旧草稿前与粘贴预处理时
+    // 会先把 div 包裹拆平为 <p>（并将 div 上的颜色 / 字号 / 对齐等样式下传给子块），
+    // 此处作为兜底防止残留 div 进入正文（状态栏出现 div > div > ...）
     forced_root_block: 'p',
     invalid_elements: 'div',
     plugins: 'lists link code table image preview fullscreen',
@@ -64,11 +64,11 @@ export function makeTinyMceInit(height = 340, placeholder = '在这里写下文�
     // 粘贴 / 拖拽图片自动上传（默认即 true，显式声明意图），配合下面的 handler 替代 base64 内嵌
     automatic_uploads: true,
     images_upload_handler: imagesUploadHandler,
-    // Word / 网页富文本粘贴清理：剥离 mso 样式、字体与内联颜色。
-    // Word 粘贴的代码是带 color:blue 等内联色的段落，夜间主题下深色文字不可读；
-    // 代码请用编辑器自带代码块（渲染时统一由 shiki 双主题高亮）。
+    // 粘贴预处理：温和剥离 Word 特征（mso-* / 字体 / 命名颜色），保留作者主动设置的
+    // hex / rgb 颜色、px 字号、对齐与背景；同时拆平多层 div 包裹并保留下传样式。
+    // Word 粘贴的代码是带 color:blue 等命名色的段落，渲染端会再做清理与夜间亮度自适应。
     paste_preprocess: (_editor: unknown, args: { content: string }) => {
-      args.content = stripWordPasteStyles(args.content)
+      args.content = preparePastedHtml(args.content)
     },
     // 编辑区 body 挂上 .prose：让注入的文章排版样式（与详情页同一份 article.css）生效
     body_class: 'prose',
