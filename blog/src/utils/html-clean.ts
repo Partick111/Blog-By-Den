@@ -225,19 +225,96 @@ export function flattenDivWrappersIn(root: ParentNode): void {
   })
 }
 
-/** 拆平一段 HTML 中的 div 包裹（编辑器载入旧草稿用） */
-export function flattenDivWrappers(html: string): string {
-  if (!/<div[\s/>]/i.test(html)) return html
+/* ==================== 段内 <br> 拆分为独立段落 ==================== */
+
+/** 节点是否含可见内容（忽略空白与 <br>；图片等多媒体算内容） */
+function hasVisibleContent(node: Node): boolean {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return (node.nodeValue || '').replace(/\u00a0/g, ' ').trim() !== ''
+  }
+  if (node.nodeType === Node.DOCUMENT_FRAGMENT_NODE || node.nodeType === Node.DOCUMENT_NODE) {
+    return Array.from(node.childNodes).some(hasVisibleContent)
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return false
+  const el = node as HTMLElement
+  if (el.tagName === 'BR') return false
+  if (['IMG', 'VIDEO', 'AUDIO', 'IFRAME'].includes(el.tagName)) return true
+  return Array.from(el.childNodes).some(hasVisibleContent)
+}
+
+/** 找到段落内第一个可拆分的 <br>（跳过代码块内的换行） */
+function findSplittableBr(p: HTMLElement): HTMLBRElement | null {
+  for (const br of Array.from(p.querySelectorAll('br'))) {
+    const holder = br.closest('pre, code')
+    if (holder && p.contains(holder)) continue
+    return br
+  }
+  return null
+}
+
+/**
+ * 把含 <br> 的单段拆成多个同属性 <p>：
+ * Word / 网页常把多行文案塞进一个块级元素并用 <br> 换行，TinyMCE 会把它们当成
+ * 同一个段落，光标放在某行设置标题时会整块变成标题。粘贴 / 载入时拆成独立段落，
+ * 行内样式随 Range 拆分下沉保留；空行丢弃。
+ */
+function splitParagraphAtBr(p: HTMLElement): void {
+  if (!findSplittableBr(p)) return
+  const lines: DocumentFragment[] = []
+  let guard = 0
+  while (guard++ < 500) {
+    const br = findSplittableBr(p)
+    if (!br) break
+    const range = document.createRange()
+    range.setStart(p, 0)
+    range.setEndBefore(br)
+    lines.push(range.extractContents())
+    br.remove()
+  }
+  const tail = document.createDocumentFragment()
+  while (p.firstChild) tail.appendChild(p.firstChild)
+  lines.push(tail)
+
+  const meaningful = lines.filter(fragment => hasVisibleContent(fragment))
+  if (meaningful.length <= 1) {
+    if (meaningful[0]) p.appendChild(meaningful[0])
+    return
+  }
+
+  const attrs = Array.from(p.attributes).filter(attr => attr.name.toLowerCase() !== 'id')
+  const fragment = document.createDocumentFragment()
+  for (const line of meaningful) {
+    const next = document.createElement('p')
+    for (const attr of attrs) next.setAttribute(attr.name, attr.value)
+    next.appendChild(line)
+    fragment.appendChild(next)
+  }
+  p.replaceWith(fragment)
+}
+
+/** 把子树内段内 <br> 换行拆成独立段落（保持代码块内 <br> 不变） */
+export function splitBrParagraphsIn(root: ParentNode): void {
+  root.querySelectorAll('p').forEach(p => {
+    if (p.closest('pre, code')) return
+    splitParagraphAtBr(p)
+  })
+}
+
+/** 编辑器载入旧草稿前整理结构：拆平 div 包裹 + 将段内 <br> 多行拆成独立段落 */
+export function normalizeEditorHtml(html: string): string {
+  if (!/<div[\s/>]|<br[\s/>]/i.test(html)) return html
   const doc = new DOMParser().parseFromString(html, 'text/html')
   flattenDivWrappersIn(doc.body)
+  splitBrParagraphsIn(doc.body)
   return doc.body.innerHTML
 }
 
-/** 编辑器粘贴入口：温和剥离 Word 特征 + 拆平 div 包裹（保留颜色 / 字号 / 对齐等样式） */
+/** 编辑器粘贴入口：温和剥离 Word 特征 + 拆平 div 包裹 + 段内 <br> 拆独立段落 */
 export function preparePastedHtml(html: string): string {
   const doc = new DOMParser().parseFromString(html, 'text/html')
   stripWordArtifactsIn(doc.body)
   flattenDivWrappersIn(doc.body)
+  splitBrParagraphsIn(doc.body)
   return doc.body.innerHTML
 }
 

@@ -17,7 +17,7 @@ import { useConfigStore } from '@/stores/config'
 import { useAuthStore } from '@/stores/auth'
 import { usePageMeta } from '@/composables/usePageMeta'
 import { htmlToPlainText } from '@/utils/article-text'
-import { flattenDivWrappers } from '@/utils/html-clean'
+import { normalizeEditorHtml } from '@/utils/html-clean'
 import { makeTinyMceInit } from '@/utils/tinymce'
 import type { AboutContent } from '@/types/content'
 
@@ -69,8 +69,8 @@ async function load() {
 
 function startEdit() {
   editTitle.value = displayTitle.value
-  // 旧正文可能残留多层 div 包裹：载入编辑器前拆平为 <p> 并保留样式
-  editHtml.value = flattenDivWrappers(data.value?.html ?? '')
+  // 旧正文可能残留多层 div 包裹 / 段内多行 <br>：载入编辑器前整理为独立 <p> 并保留样式
+  editHtml.value = normalizeEditorHtml(data.value?.html ?? '')
   editError.value = ''
   editing.value = true
 }
