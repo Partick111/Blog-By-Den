@@ -35,8 +35,13 @@ export interface LifeRecord {
   content: string
   /** 心情 emoji（可选） */
   mood?: string
-  /** 配图（可选，public/images/ 下的路径） */
+  /** 配图原图地址（可选；/media/life/... 或 public/images/ 下的路径，点击查看大图用） */
   images?: string[]
+  /**
+   * 配图缩略图地址（只读派生，与 images 一一对应；列表 / 弹窗展示用）。
+   * 空串或缺失时回退原图（内置静态图、GIF、缩略图生成失败）。
+   */
+  image_thumbs?: string[]
 }
 
 /** 新增 / 编辑生活记录的表单输入 */

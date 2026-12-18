@@ -22,7 +22,6 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from django.conf import settings
-from PIL import Image, ImageOps
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -30,15 +29,14 @@ from rest_framework.views import APIView
 from .models import ArtCover
 from .music import _safe_upload_name, _unique_name
 from .permissions import require_superuser
+from .thumbnails import THUMB_DIR, ensure_thumbnail, thumb_name
+from .thumbnails import thumb_url as _media_thumb_url
 
 # 允许的图片扩展名（不含 svg：SVG 可内嵌脚本，静态直出存在 XSS 风险）
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 IMAGE_EXTS_TEXT = "jpg / png / webp / gif"
 
-# 缩略图参数：长边 960px / JPEG 质量 78（照片墙列宽约 200-400px，两倍屏足够清晰）
-THUMB_DIR = "thumbs"
-THUMB_MAX_SIDE = 960
-THUMB_QUALITY = 78
+# 缩略图参数见 thumbnails.py（长边 960px / JPEG 质量 78，照片墙与生活记录配图共用）
 
 
 def art_root() -> Path:
@@ -53,49 +51,13 @@ def thumbs_root() -> Path:
     return art_root() / THUMB_DIR
 
 
-def thumb_name(name: str) -> str:
-    """缩略图文件名：统一转 .jpg（原图可能是 png/webp，统一 JPEG 体积更小）"""
-    return f"{os.path.splitext(name)[0]}.jpg"
-
-
 def thumb_url(name: str) -> str:
-    return (
-        f"{settings.MEDIA_URL.rstrip('/')}/{settings.ART_DIR}/{THUMB_DIR}/{quote(thumb_name(name))}"
-    )
+    return _media_thumb_url(settings.ART_DIR, name)
 
 
 def ensure_thumb(name: str) -> bool:
-    """生成（或复用）一张图的缩略图，返回缩略图是否可用。
-
-    - 缩略图已存在且不旧于原图时直接复用（ms 级开销）；
-    - GIF 可能是动图，不生成静态截图缩略图（返回 False，前端回退原图）；
-    - 兼容手机照片的 EXIF 旋转（exif_transpose），透明图转白底 RGB。
-    """
-    src = art_root() / name
-    if not src.is_file() or src.suffix.lower() == ".gif":
-        return False
-    dest = thumbs_root() / thumb_name(name)
-    try:
-        if dest.is_file() and dest.stat().st_mtime >= src.stat().st_mtime:
-            return True
-        with Image.open(src) as im:
-            im = ImageOps.exif_transpose(im)
-            im.thumbnail((THUMB_MAX_SIDE, THUMB_MAX_SIDE))
-            if im.mode in ("RGBA", "LA", "P"):
-                # 透明背景铺白底，避免 JPEG 保存变黑
-                rgba = im.convert("RGBA")
-                im = Image.new("RGB", rgba.size, (255, 255, 255))
-                im.paste(rgba, mask=rgba.split()[3])
-            elif im.mode != "RGB":
-                im = im.convert("RGB")
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dest.with_name(dest.name + ".tmp")
-            im.save(tmp, "JPEG", quality=THUMB_QUALITY, optimize=True)
-            os.replace(tmp, dest)
-        return True
-    except Exception:  # noqa: BLE001
-        # 缩略图失败不影响原图使用（前端会回退原图）
-        return False
+    """生成（或复用）一张图的缩略图（实现见 thumbnails.ensure_thumbnail）。"""
+    return ensure_thumbnail(art_root(), name)
 
 
 def _valid_name(name: str) -> bool:

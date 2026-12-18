@@ -72,11 +72,18 @@ export function deleteLifeRecord(id: number) {
   return request<{ ok: boolean; id: number }>({ url: `/life/${id}/`, method: 'DELETE' })
 }
 
+/** 上传成功后的生活记录配图：url 为原图（保存到 images / 大图预览），thumb 为缩略图（空串回退原图） */
+export interface LifeUploadedImage {
+  url: string
+  thumb: string
+}
+
 /**
  * 上传生活记录配图（multipart + JWT，仅博主）；
- * 成功返回图片访问 URL（/media/life/...，留在记录的 images 数组中随记录保存）。
+ * 服务端存原图并生成缩略图（见 blog_terminal/blog/uploads.py），返回原图 URL 与缩略图 URL；
+ * 原图 URL 留在记录的 images 数组中随记录保存。
  */
-export async function uploadLifeImage(file: File): Promise<string> {
+export async function uploadLifeImage(file: File): Promise<LifeUploadedImage> {
   const form = new FormData()
   form.append('file', file, file.name)
   const token = readStoredToken()
@@ -93,9 +100,14 @@ export async function uploadLifeImage(file: File): Promise<string> {
   const data = (await res.json().catch(() => null)) as {
     ok?: boolean
     detail?: string
-    image?: { url?: string }
+    image?: { url?: string; thumb?: string }
   } | null
-  if (res.ok && data?.ok && data.image?.url) return data.image.url
+  if (res.ok && data?.ok && data.image?.url) {
+    return {
+      url: data.image.url,
+      thumb: typeof data.image.thumb === 'string' ? data.image.thumb : ''
+    }
+  }
   throw new Error(data?.detail ?? `HTTP ${res.status}`)
 }
 

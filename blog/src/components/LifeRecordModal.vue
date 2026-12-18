@@ -3,12 +3,14 @@
  * LifeRecordModal.vue —— 「生活记录」新增 / 编辑弹窗
  *
  * 由生活记录页 LifeView 的「添加动态」/ 每条记录的编辑按钮打开（仅博主可见入口）；
- * 字段：日期（默认今天）/ 标题（必填）/ 心情 emoji（可选）/ 正文（必填）/ 配图（可选，多选上传到服务端媒体库）。
+ * 字段：日期（默认今天）/ 标题（必填）/ 心情 emoji（可选）/ 正文（必填）/ 配图（可选，多选上传到服务端媒体库，
+ * 预览用缩略图、点击查看原图大图；写入记录仍只保存原图 URL）。
  * record 为空时新增，否则编辑现有记录；提交写入后端接口（仅博主），成功后关闭并 emit('saved')。
  * 交互与视觉：对齐 ShareLinkModal（Esc / 遮罩关闭、玻璃质感弹窗）。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ImagePlus, Loader2, NotebookPen, X } from 'lucide-vue-next'
+import ImageLightbox from '@/components/ImageLightbox.vue'
 import { useLifeRecordsStore, type LifeRecord } from '@/stores/life-records'
 import { uploadLifeImage } from '@/api/content'
 
@@ -25,8 +27,15 @@ const date = ref('')
 const title = ref('')
 const mood = ref('')
 const content = ref('')
-/** 配图 URL 列表（上传成功后自动追加，可逐张移除） */
-const images = ref<string[]>([])
+/** 配图项：url 原图（保存 / 大图预览），thumb 缩略图（预览展示，空串回退原图） */
+interface ModalImage {
+  url: string
+  thumb: string
+}
+/** 配图列表（上传成功后自动追加，可逐张移除） */
+const images = ref<ModalImage[]>([])
+/** 大图预览目标（原图 URL；null 表示未打开） */
+const preview = ref<string | null>(null)
 const error = ref('')
 /** 提交中：禁用保存按钮，避免重复请求 */
 const saving = ref(false)
@@ -49,8 +58,7 @@ async function onImagesPicked(e: Event) {
   error.value = ''
   try {
     for (const file of files) {
-      const url = await uploadLifeImage(file)
-      images.value.push(url)
+      images.value.push(await uploadLifeImage(file))
     }
   } catch (err) {
     error.value = err instanceof Error ? err.message : '图片上传失败，请稍后重试'
@@ -94,7 +102,7 @@ async function submit() {
     title: finalTitle,
     content: finalContent,
     mood: mood.value.trim(),
-    images: [...images.value]
+    images: images.value.map(img => img.url)
   }
 
   saving.value = true
@@ -117,14 +125,19 @@ function onKeydown(e: KeyboardEvent) {
 
 /** 每次打开时重置表单：编辑模式回填记录，新增模式留空 */
 watch(visible, v => {
+  preview.value = null
   if (!v) return
   error.value = ''
-  if (props.record) {
-    date.value = props.record.date
-    title.value = props.record.title
-    mood.value = props.record.mood ?? ''
-    content.value = props.record.content
-    images.value = [...(props.record.images ?? [])]
+  const record = props.record
+  if (record) {
+    date.value = record.date
+    title.value = record.title
+    mood.value = record.mood ?? ''
+    content.value = record.content
+    images.value = (record.images ?? []).map((url, i) => ({
+      url,
+      thumb: record.image_thumbs?.[i] || ''
+    }))
   } else {
     date.value = todayLocal()
     title.value = ''
@@ -237,18 +250,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </div>
             <div>
               <span class="text-secondary mb-1 block text-xs">配图（可选，可多选上传）</span>
-              <!-- 已选配图：缩略图预览，悬停可移除（仅从记录中移除，不影响已上传文件） -->
+              <!-- 已选配图：缩略图预览（点击查看原图大图），悬停可移除（仅从记录中移除，不影响已上传文件） -->
               <div v-if="images.length" class="mb-2 grid grid-cols-4 gap-2">
-                <div
-                  v-for="(img, i) in images"
-                  :key="`${img}-${i}`"
-                  class="group relative"
-                >
+                <div v-for="(img, i) in images" :key="`${img.url}-${i}`" class="group relative">
                   <img
-                    :src="img"
+                    :src="img.thumb || img.url"
                     :alt="`配图 ${i + 1}`"
-                    class="h-16 w-full rounded-xl border object-cover"
+                    class="h-16 w-full cursor-zoom-in rounded-xl border object-cover"
                     style="border-color: var(--color-border)"
+                    title="点击查看大图"
+                    @click="preview = img.url"
                   />
                   <button
                     type="button"
@@ -304,6 +315,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         </section>
       </div>
     </Transition>
+
+    <!-- 大图预览（叠在编辑弹窗之上，点任意处 / Esc 关闭，仅关闭预览不关闭弹窗） -->
+    <ImageLightbox :src="preview" alt="配图大图预览" @close="preview = null" />
   </Teleport>
 </template>
 

@@ -5,10 +5,12 @@
  * 时间线形式展示生活点滴：左侧日期列 + 节点圆点 + 右侧内容卡片。
  * 数据来自后端接口 GET /api/life/（由 life-records store 管理，按日期倒序；加载失败展示错误与重试）；
  * 博主（超级管理员）可添加动态、编辑每条记录、删除（内联二次确认）；
+ * 配图展示用缩略图（image_thumbs，缺失时回退原图），点击查看原图大图（ImageLightbox）；
  * 移动端隐藏日期列（日期移至卡片内）。
  */
 import { onMounted, ref } from 'vue'
 import { Pencil, Plus, Trash2 } from 'lucide-vue-next'
+import ImageLightbox from '@/components/ImageLightbox.vue'
 import LifeRecordModal from '@/components/LifeRecordModal.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useLifeRecordsStore, type LifeRecord } from '@/stores/life-records'
@@ -22,6 +24,8 @@ const editing = ref<LifeRecord | null>(null)
 /** 正在确认删除的记录 id（内联二次确认；null 表示无） */
 const confirmingId = ref<number | null>(null)
 const deleteError = ref('')
+/** 大图预览目标（原图 URL；null 表示未打开预览层） */
+const preview = ref<string | null>(null)
 
 function openAdd() {
   editing.value = null
@@ -153,17 +157,25 @@ onMounted(() => void store.load())
 
           <p class="text-secondary mt-2 text-sm leading-relaxed">{{ item.content }}</p>
 
-          <!-- 配图 -->
+          <!-- 配图：卡片内展示缩略图，点击查看原图大图 -->
           <div v-if="item.images?.length" class="mt-4 grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-            <img
+            <button
               v-for="(img, i) in item.images"
-              :key="i"
-              :src="img"
-              :alt="item.title"
-              loading="lazy"
-              class="h-40 w-full rounded-2xl border object-cover"
+              :key="`${item.id}-${i}`"
+              type="button"
+              class="group relative block cursor-zoom-in overflow-hidden rounded-2xl border text-left"
               style="border-color: var(--color-border)"
-            />
+              :aria-label="`查看大图：${item.title} 配图 ${i + 1}`"
+              @click="preview = img"
+            >
+              <img
+                :src="item.image_thumbs?.[i] || img"
+                :alt="item.title"
+                loading="lazy"
+                decoding="async"
+                class="h-40 w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+              />
+            </button>
           </div>
 
           <!-- 删除内联二次确认（仅博主） -->
@@ -204,5 +216,8 @@ onMounted(() => void store.load())
 
     <!-- 新增 / 编辑弹窗（仅博主入口可见） -->
     <LifeRecordModal v-model:open="showModal" :record="editing" @saved="editing = null" />
+
+    <!-- 配图大图预览（点击时间线配图打开，展示原图） -->
+    <ImageLightbox :src="preview" alt="大图预览" @close="preview = null" />
   </div>
 </template>

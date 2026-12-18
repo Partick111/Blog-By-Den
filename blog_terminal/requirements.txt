@@ -9,7 +9,7 @@ mysqlclient>=2.2
 django-environ>=0.14
 # 用户 API Key 加密存储（Fernet，见 blog/crypto.py）
 cryptography>=42.0
-# 图片处理（照片墙缩略图生成，见 blog/art.py）
+# 图片处理（照片墙 / 生活记录配图缩略图生成，见 blog/thumbnails.py）
 Pillow>=10.0
 # ===== AI / RAG（LangChain + LangGraph + Milvus 向量库）=====
 langchain>=1.4

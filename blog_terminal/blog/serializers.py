@@ -10,6 +10,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from .models import AboutContent, Article, LifeRecord, Project, ShareLink
+from .uploads import life_image_thumb
 
 # 与前端 AuthModal / auth store 保持一致的校验规则
 USERNAME_MIN = 3
@@ -281,13 +282,23 @@ class ProjectSerializer(serializers.ModelSerializer):
 
 
 class LifeRecordSerializer(serializers.ModelSerializer):
-    """生活记录：日期以 YYYY-MM-DD 收发（与前端 date 字段一致）"""
+    """生活记录：日期以 YYYY-MM-DD 收发（与前端 date 字段一致）
+
+    images 仍只存原图 URL（点开大图用）；image_thumbs 为只读派生字段，
+    与 images 一一对应返回缩略图 URL（空串 / 非本站生活配图时前端回退原图）。
+    存量 /media/life/ 配图在列表序列化时按需补生成缩略图。
+    """
 
     date = serializers.DateField(format="%Y-%m-%d")
+    image_thumbs = serializers.SerializerMethodField()
 
     class Meta:
         model = LifeRecord
-        fields = ("id", "date", "title", "content", "mood", "images")
+        fields = ("id", "date", "title", "content", "mood", "images", "image_thumbs")
+
+    def get_image_thumbs(self, obj: LifeRecord) -> list[str]:
+        images = obj.images if isinstance(obj.images, list) else []
+        return [life_image_thumb(url) for url in images]
 
 
 class ShareLinkSerializer(serializers.ModelSerializer):

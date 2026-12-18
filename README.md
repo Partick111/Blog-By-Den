@@ -100,6 +100,7 @@ blog/                          # 工作区根目录
     │   ├── article_text.py    # 后端结构化提取（HTML lxml / Markdown markdown-it-py → ChunkDraft）
     │   ├── indexing.py        # IndexJob 编排（入队去重 / 载荷构建 / skip_locked 认领 / 重试）
     │   ├── serializers.py     # 注册校验（3-20 用户名 / ≥8 位密码 + Django 密码校验器）与用户序列化
+    │   ├── thumbnails.py      # 图片缩略图生成（Pillow，长边 ≤960px JPEG；照片墙与生活记录配图共用）
     │   ├── exceptions.py      # 统一错误格式 { "detail": "..." }
     │   ├── ws_ticket.py       # WebSocket 一次性连接票据（签发 / 消费，60 秒有效）
     │   ├── crypto.py          # 用户 API Key 加密存储（Fernet，密文 enc:v1: 前缀）
@@ -116,7 +117,7 @@ blog/                          # 工作区根目录
     │   ├── templates/blog/share_article.html  # 分享预渲染最小 HTML 模板（OG / Twitter Card / JSON-LD）
     │   ├── checkpointer.py    # Django ORM 版 LangGraph Checkpointer（对话记忆）
     │   ├── admin.py           # Admin：文章统计 / 点赞记录
-    │   └── tests/             # 自动化测试包（helpers + auth / articles / index_jobs / ai_config / rag / ws / ai_graph / web_search / seo）
+    │   └── tests/             # 自动化测试包（helpers + auth / articles / index_jobs / ai_config / rag / ws / ai_graph / web_search / seo / life_images）
     ├── _eval/
     │   └── rag_queries.jsonl  # 检索评测集（8 条命中 + 4 条拒答）
     ├── deploy/
@@ -188,11 +189,11 @@ npm run preview    # 本地预览构建产物
 
 ```bash
 cd blog_terminal
-python manage.py test blog.tests -v 2   # 119 项测试：MySQL 测试库自动建删，外部依赖全部 mock（断网可跑）
+python manage.py test blog.tests -v 2   # 130 项测试：MySQL 测试库自动建删，外部依赖全部 mock（断网可跑）
 python manage.py eval_rag               # 检索评测集回归（需 Milvus 与嵌入服务可用）；--strict 有误判则非零退出
 ```
 
-- 后端测试包 `blog_terminal/blog/tests/`：`helpers.py` + `test_auth.py`（注册 / 验证码 / 登录 / 密保 / 改密 / 注销 / 限流）、`test_articles.py`（列表草稿隔离 / CRUD / 统计点赞 / IndexJob 入队）、`test_index_jobs.py`（入队去重 / 认领 / 重试 / worker `--once`）、`test_ai_config.py`（Key 加密打码 / SSRF / 连通性测试权限）、`test_rag.py`（结构化提取分块 / 专名门 / 命中融合 / 嵌入预算 / eval_rag）、`test_ws.py`（ticket / 4401·4402 / 会话归属 / 限流 / 流式帧）、`test_ai_graph.py`（query rewrite / 图节点 / 端到端）、`test_web_search.py`（URL 清洗 / 搜索 API 与 Bing 解析 / 回退 / 缓存 / 拒答分级）、`test_seo.py`（sitemap / robots / 分享预渲染页 / XSS 转义）；
+- 后端测试包 `blog_terminal/blog/tests/`：`helpers.py` + `test_auth.py`（注册 / 验证码 / 登录 / 密保 / 改密 / 注销 / 限流）、`test_articles.py`（列表草稿隔离 / CRUD / 统计点赞 / IndexJob 入队）、`test_index_jobs.py`（入队去重 / 认领 / 重试 / worker `--once`）、`test_ai_config.py`（Key 加密打码 / SSRF / 连通性测试权限）、`test_rag.py`（结构化提取分块 / 专名门 / 命中融合 / 嵌入预算 / eval_rag）、`test_ws.py`（ticket / 4401·4402 / 会话归属 / 限流 / 流式帧）、`test_ai_graph.py`（query rewrite / 图节点 / 端到端）、`test_web_search.py`（URL 清洗 / 搜索 API 与 Bing 解析 / 回退 / 缓存 / 拒答分级）、`test_seo.py`（sitemap / robots / 分享预渲染页 / XSS 转义）、`test_life_images.py`（生活记录配图上传缩略图 / 列表 image_thumbs 与存量补生成 / 照片墙回归）；
 - CI（`.github/workflows/ci.yml`，push / pull_request 触发）：backend job 使用 ubuntu-latest + MySQL 8 service + Python 3.13 运行 `blog.tests`；frontend job 使用 Node 20 执行 `npm ci`、`npm run build`、`npx eslint .`。
 
 ---
@@ -244,7 +245,7 @@ python manage.py eval_rag               # 检索评测集回归（需 Milvus 与
 | `ThreadCheckpoint` | LangGraph 检查点 | 二进制序列化状态；`(thread_id, checkpoint_ns, checkpoint_id)` 唯一 |
 | `ThreadWrite` | LangGraph 中间写入 | 与 checkpoint 配套；`(thread_id, ns, checkpoint_id, task_id, idx)` 唯一 |
 | `Project` | 我的项目 | `name / description / tags(JSON) / url / sort_order`；新增取当前最小值-10 排最前；删除为物理删除 |
-| `LifeRecord` | 生活记录 | `date / title / content / mood / images(JSON)`；按 `(-date, -id)` 排序（同日新建在前） |
+| `LifeRecord` | 生活记录 | `date / title / content / mood / images(JSON 原图 URL)`；序列化附带只读 `image_thumbs`（与 images 一一对应的缩略图 URL，空串回退原图）；按 `(-date, -id)` 排序（同日新建在前） |
 | `ShareLink` | 分享链接 | `name / url / description / sort_order`；新增取当前最大值+10 追加末尾 |
 | `AboutContent` | 关于页（单例，pk=1） | `title / html`；富文本由 TinyMCE 维护，正文纯文本非空校验 |
 
@@ -267,9 +268,10 @@ python manage.py eval_rag               # 检索评测集回归（需 Milvus 与
 | `GET /api/projects/` | 游客 | 我的项目列表（按 sort_order，新增排最前） |
 | `POST /api/projects/` | 博主 | 新增项目（自动置顶） |
 | `PUT / DELETE /api/projects/{id}/` | 博主 | 编辑 / 物理删除项目 |
-| `GET /api/life/` | 游客 | 生活记录列表（日期倒序、同日新建在前） |
-| `POST /api/life/` | 博主 | 新增记录 |
+| `GET /api/life/` | 游客 | 生活记录列表（日期倒序、同日新建在前）；每条附带只读 `image_thumbs`（与 `images` 一一对应的缩略图 URL，`/media/life/` 存量图首次列表按需补生成，空串回退原图） |
+| `POST /api/life/` | 博主 | 新增记录（`image_thumbs` 为只读派生，忽略客户端传值） |
 | `PUT / DELETE /api/life/{id}/` | 博主 | 编辑 / 物理删除记录 |
+| `POST /api/life/upload/` | 博主 | 上传生活记录配图（multipart 字段 `file`）；存 `MEDIA_ROOT/life/` 并用 Pillow 生成 `life/thumbs/<stem>.jpg` 缩略图（长边 ≤960px、JPEG 质量 78，GIF 不生成）；返回 `{ ok, image: { file, url, thumb } }`，`thumb` 为空串时前端回退原图 |
 | `GET /api/share/` | 游客 | 分享链接列表（按 sort_order，新增追加末尾） |
 | `POST /api/share/` | 博主 | 新增链接（追加末尾） |
 | `DELETE /api/share/{id}/` | 博主 | 物理删除链接 |
@@ -486,7 +488,7 @@ server {
 ## 6. 前端设计要点
 
 - **文章数据**：`src/api/blog.ts` 全部走服务端接口——列表 `GET /api/blogs/`（`q` 关键词由数据库检索）、详情 `GET /api/blogs/<slug>/`、发布 / 编辑 / 删除仅博主（权限由后端校验，保存 / 删除由后端 IndexJob 队列异步同步向量库，前端不再调用 rag 接口）；接口失败如实展示错误态，不做本地降级。
-- **站点内容**：我的项目 / 生活记录 / 分享链接 / 关于页全部走服务端接口（`src/api/content.ts`）——读接口游客可用，写接口仅博主（权限由后端校验）；加载失败展示错误与重试，不做本地降级。
+- **站点内容**：我的项目 / 生活记录 / 分享链接 / 关于页全部走服务端接口（`src/api/content.ts`）——读接口游客可用，写接口仅博主（权限由后端校验）；加载失败展示错误与重试，不做本地降级。生活记录配图与照片墙一致：列表 / 编辑弹窗展示缩略图（`image_thumbs`，缺失回退原图），点击用 `ImageLightbox` 查看原图大图（点任意处 / Esc 关闭）。
 - **认证**：登录态存 localStorage（键 `blog-auth-user`）；启动时 token 预检 + `/auth/me` 校验（同步 `is_superuser`）；401 / WS 4401 自动登出并弹登录窗（WS 4402 仅自动重取票据重连，不清登录态）；未登录点赞 / 打开 AI 会先弹登录窗，登录成功后自动续做原操作。
 - **AI 面板**（`AIChatEntry.vue` + `useAiChat.ts`）：WebSocket 地址按当前页面协议自适应（HTTPS 用 `wss://`，否则 `ws://`，路径固定 `/ws/ai/chat/`，连接前先 `POST /api/ai/ws-ticket/` 取一次性 ticket）；打字机式流式渲染（done 帧覆盖）；左上角菜单「新建对话 / 历史记录」（历史会话可继续聊、删除）；标题栏「设置」（AISettingsModal：大模型配置 + 测试 + 知识库状态 / 重建，仅登录可见）与「退出登录」。
 - **主题与视觉**：日夜主题通过 `<html>.night` 类 + localStorage（`yysuni_night_mode`），index.html 内联脚本在首屏渲染前恢复，避免闪烁；主题色由 `site-content.json` 注入 CSS 变量。
@@ -545,7 +547,7 @@ OpenAI 兼容 SDK 的 `base_url` 只填根地址（如 `https://api.deepseek.com
 
 ## 8. 已知限制与后续方向
 
-- 后端已配置自动化测试（`blog/tests/` 119 项，外部依赖全部 mock，断网可跑）与 GitHub Actions CI（`.github/workflows/ci.yml`：backend job 跑 `manage.py test blog.tests -v 2`，frontend job 跑 `npm run build` + `npx eslint .`）；前端仍无单测。检索阈值 / 融合参数调优请用 `python manage.py eval_rag` 回归评测集（需 Milvus 与嵌入服务可用）；
+- 后端已配置自动化测试（`blog/tests/` 130 项，外部依赖全部 mock，断网可跑）与 GitHub Actions CI（`.github/workflows/ci.yml`：backend job 跑 `manage.py test blog.tests -v 2`，frontend job 跑 `npm run build` + `npx eslint .`）；前端仍无单测。检索阈值 / 融合参数调优请用 `python manage.py eval_rag` 回归评测集（需 Milvus 与嵌入服务可用）；
 - AI 知识库同步依赖后台 worker 常驻（或定时 `--once` 任务），worker 未运行时新发布 / 修改的文章要等 worker 启动后才进入向量库；
 - 嵌入日预算默认 0（不限），公开部署建议按额度设置 `AI_EMBED_DAILY_BUDGET`，并按运营需要设置 `ALLOW_REGISTRATION=false` 或 `REGISTRATION_INVITE_CODE`；
 - 安全默认值已收紧（`DEBUG` 默认 `False`，`DEBUG=False` 时对 `DJANGO_SECRET_KEY` / `AI_CONFIG_ENCRYPTION_KEY` / `AI_EMBED_API_KEY` 做启动校验），但域名相关的 `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` / `DJANGO_SECURE_COOKIES` 暂缓纳入启动校验，生产部署仍须按 FAQ Q8 手工收紧；

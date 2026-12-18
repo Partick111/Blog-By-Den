@@ -122,7 +122,7 @@ blog/
 │   ├── App.vue                   # 根组件：AppLayout + 路由过渡动画
 │   ├── consts.ts                 # 全局常量（卡片间距、动画延迟、localStorage 前缀）
 │   ├── api/                      # 数据访问层（文章 CRUD blog.ts、站点内容 content.ts、统计 stats.ts、AI 助手 ai.ts、axios 封装 client.ts）
-│   ├── components/               # 通用组件（AI 入口、音乐歌单、弹窗等）+ cards/ 首页卡片 + icons/
+│   ├── components/               # 通用组件（AI 入口、音乐歌单、弹窗、ImageLightbox 大图预览等）+ cards/ 首页卡片 + icons/
 │   ├── composables/              # useCenter / useSize 响应式视口封装、useAiChat（AI 流式对话 + 会话管理）、usePageMeta（动态 meta / OG / JSON-LD）
 │   ├── config/                   # site-content.json 站点配置、card-styles.json 卡片布局、ai-models.ts 模型预设
 │   ├── layout/AppLayout.vue      # 全站布局：背景、导航卡、日夜切换、音乐入口、回到顶部
@@ -140,7 +140,7 @@ blog/
 | 路径 | 说明 |
 | --- | --- |
 | `src/api/blog.ts` | 文章数据接口（服务端 Article 表为唯一数据源）：列表 / 详情 / 发布 / 编辑 / 删除、分类；接口失败如实抛错，不做本地降级 |
-| `src/api/content.ts` | 站点内容接口（服务端为唯一数据源）：我的项目 / 生活记录 / 分享链接 / 关于页；读接口游客可用、写接口仅博主，失败抛错（文案取后端 detail），不做本地降级 |
+| `src/api/content.ts` | 站点内容接口（服务端为唯一数据源）：我的项目 / 生活记录 / 分享链接 / 关于页；读接口游客可用、写接口仅博主，失败抛错（文案取后端 detail），不做本地降级；生活配图上传 `POST /life/upload/` 返回原图 + 缩略图（`{ url, thumb }`） |
 | `src/api/stats.ts` | 文章统计接口（Django 后端）：单篇统计 / 浏览量 +1 / 点赞（一人一赞）/ 列表批量统计 |
 | `src/api/client.ts` | axios 实例封装：`baseURL` 与超时、JWT 注入（请求拦截器）、401 自动登出与弹窗引导（响应拦截器） |
 | `src/config/site-content.json` | 站点文案、主题色、背景色、美术图、社交按钮、备案信息等 |
@@ -179,7 +179,8 @@ blog/
 | 用途 | 请求 | 权限 / 说明 |
 | --- | --- | --- |
 | 我的项目 | `GET/POST /projects/` | 读游客；写仅博主。新增自动置顶（sort_order 取当前最小值 -10），`PUT/DELETE /projects/{id}/` |
-| 生活记录 | `GET/POST /life/` | 读游客；写仅博主。列表按日期倒序、同日新建在前，`PUT/DELETE /life/{id}/` |
+| 生活记录 | `GET/POST /life/` | 读游客；写仅博主。列表按日期倒序、同日新建在前，`PUT/DELETE /life/{id}/`；列表 / 单条响应附带只读 `image_thumbs`（与 `images` 一一对应，空串回退原图） |
+| 生活配图上传 | `POST /life/upload/` | 仅博主；multipart 单文件（jpg / png / webp / gif，上限 10MB）；存后端 `MEDIA_ROOT/life/` 并生成 `life/thumbs/` 缩略图（长边 ≤960px JPEG），返回 `{ ok, image: { file, url, thumb } }`（GIF 的 thumb 为空串，前端回退原图） |
 | 分享链接 | `GET/POST /share/` | 读游客；写仅博主。新增追加末尾，`DELETE /share/{id}/` |
 | 关于页 | `GET/PUT /about/` | 读游客；写仅博主。单例 `{ title, html }`（富文本），正文纯文本非空校验 |
 
@@ -284,7 +285,7 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 - **配置权限**：所有登录用户都可以在设置弹窗配置自己的大模型（对话消耗各自账号的额度，互不影响）；知识库全量重建仅博主（`is_superuser`）可操作（嵌入额度由站点统一承担）。API Key 仅保存在后端数据库（按用户隔离），前端不回显明文。
 - **WebSocket 依赖**：后端以 ASGI（daphne）方式启动（`channels` / `daphne` 已加入 `requirements.txt`，`daphne` 置于 `INSTALLED_APPS` 首位后 `runserver` 自动接管）；生产部署需由反向代理（Nginx 等）将 `/ws/` 转发到 ASGI 服务（保留 Upgrade 头），`/api` 同理转发。
 - **成本与注册策略**：全站嵌入调用受 `AI_EMBED_DAILY_BUDGET`（默认 0=不限）日预算保护，超限时问答 / 重建返回「今日 AI 检索额度已用完，请明天再试」；公开注册可用后端 `ALLOW_REGISTRATION=false` 关闭，或用 `REGISTRATION_INVITE_CODE` 启用邀请码（前端设 `VITE_REGISTRATION_INVITE_REQUIRED=true` 显示邀请码输入框）；
-- **检索评测与自动化测试**：调阈值前先跑 `python manage.py eval_rag`（`_eval/rag_queries.jsonl`：8 命中 + 4 拒答，输出 TP/FP/FN/TN 与错例，`--strict` 有误判非零退出）；后端 `python manage.py test blog.tests -v 2` 共 119 项（含 `test_web_search.py` 18 项与 `test_seo.py` 8 项；外部依赖全部 mock，断网可跑），CI 见根目录 `.github/workflows/ci.yml`。
+- **检索评测与自动化测试**：调阈值前先跑 `python manage.py eval_rag`（`_eval/rag_queries.jsonl`：8 命中 + 4 拒答，输出 TP/FP/FN/TN 与错例，`--strict` 有误判非零退出）；后端 `python manage.py test blog.tests -v 2` 共 130 项（含 `test_web_search.py` 18 项与 `test_seo.py` 8 项；外部依赖全部 mock，断网可跑），CI 见根目录 `.github/workflows/ci.yml`。
 
 ### 5.7 SEO（动态 meta / sitemap / robots / 分享预渲染）
 
@@ -322,7 +323,7 @@ SPA 的原始 HTML 只有全站 title / description，不执行 JS 的爬虫抓�
 说明与约束：
 
 - 初始化配置另含 `promotion: false`、`branding: false`、`menubar: false`、`height: 340`（文章编辑页 480、关于页 320），以及工具栏项（撤销/重做、段落、加粗/斜体/下划线、有序/无序列表、链接、图片、表格、源码、预览）。
-- 正文根块固定为 `<p>` 且 `<div>` 被列为非法元素（`forced_root_block: 'p'`、`invalid_elements: 'div'`）：载入旧草稿前与粘贴预处理（`preparePastedHtml`）会将多层 `div` 包裹拆平为段落，并把 `div` 上的颜色 / 字号 / 对齐 / 背景等展示样式下传给子块或转换后的 `<p>`，既不丢样式也避免状态栏路径出现一长串 `div > div > ...`；粘贴只剥离 Word 特征（`mso-*`、字体、命名颜色），保留作者设置的 hex / rgb 颜色与 px 字号。
+- 正文根块固定为 `<p>` 且 `<div>` 被列为非法元素（`forced_root_block: 'p'`、`invalid_elements: 'div'`）：载入旧草稿前（`normalizeEditorHtml`）与粘贴预处理（`preparePastedHtml`）会将多层 `div` 包裹拆平为段落，并把 `div` 上的颜色 / 字号 / 对齐 / 背景等展示样式下传给子块或转换后的 `<p>`，既不丢样式也避免状态栏路径出现一长串 `div > div > ...`；段内用多个 `<br>` 换行的多行内容会被拆成独立 `<p>`（不再整块同属一个段落，设置标题只影响当前行）；粘贴只剥离 Word 特征（`mso-*`、字体、命名颜色），保留作者设置的 hex / rgb 颜色与 px 字号。
 - 编辑器界面文案随发行包自带，切换语言需另行引入对应语言包。
 - 升级 TinyMCE 时，直接用新版本发行包替换 `public/tinymce/` 目录，并同步 `package.json` 中 `tinymce` 与 `@tinymce/tinymce-vue` 的版本。
 - `license_key: 'gpl'` 对应 GPL 授权，用于避免未注册域名的授权提示；如需商业授权，请替换为自有 Key。
@@ -354,7 +355,7 @@ SPA 的原始 HTML 只有全站 title / description，不执行 JS 的爬虫抓�
 **内容页与音乐**
 
 - 我的项目页 `/projects`：项目卡片列表（名称 / 描述 / 技术栈标签 / 可选访问链接）；数据来自 `GET /api/projects/`；博主可添加项目（弹窗：名称 / 链接（自动补 https://）/ 标签（逗号分隔）/ 描述）、编辑与删除（内联二次确认），写操作仅博主（后端校验），新增项目展示在列表最前；加载失败展示错误与重试。
-- 生活记录页 `/life`：时间线布局（左侧日期 + 节点圆点 + 右侧卡片，支持心情 emoji 与配图；移动端日期移至卡片内）；数据来自 `GET /api/life/`（日期倒序、同日新建在前）；博主可添加动态、编辑每条记录与删除（内联二次确认），写操作仅博主（后端校验）；加载失败展示错误与重试。
+- 生活记录页 `/life`：时间线布局（左侧日期 + 节点圆点 + 右侧卡片，支持心情 emoji 与配图；移动端日期移至卡片内）；数据来自 `GET /api/life/`（日期倒序、同日新建在前）；配图与照片墙一致：时间线卡片与编辑弹窗用 `image_thumbs` 缩略图展示（缺失或非本站生活配图时回退原图），点击缩略图以 `ImageLightbox` 查看原图大图（点任意处 / Esc 关闭，编辑弹窗内 Esc 仅关闭预览不关闭弹窗）；博主可添加动态、编辑每条记录与删除（内联二次确认），配图多选上传（`POST /api/life/upload/`，上传即生成缩略图），写操作仅博主（后端校验）；加载失败展示错误与重试。
 - 推荐分享页 `/share`：分享链接列表（标题与「访问」按钮均可点击跳转新窗口）；数据来自 `GET /api/share/`；博主可添加链接（弹窗表单，自动补全 https://）与删除链接（内联二次确认），写操作仅博主（后端校验）；首页随机推荐卡从同一数据源取数；加载失败展示错误与重试。
 - 音乐播放器：左下角入口按钮打开歌单弹窗，点击歌单行切歌；支持上一曲 / 下一曲 / 播放暂停与单曲循环（Repeat1）/ 列表循环（Repeat）切换，可点击进度条跳转；播放状态由 `stores/music.ts` 全局管理，切换页面不中断；歌单来自后端 `GET /api/music/`（扫描 `MEDIA_ROOT/music/`，歌名 / 作者优先解析 ID3、无标签时按「作者 - 歌名」文件名解析），博主可在歌单弹窗点右上角 + 上传本地音频（`POST /api/music/upload/`，后端校验权限），上传成功后歌单自动刷新；文件缺失时弹窗内提示。
 
@@ -433,7 +434,7 @@ SPA 的原始 HTML 只有全站 title / description，不执行 JS 的爬虫抓�
 ## 9. 已知限制
 
 - 存量文章与旧版集合结构需由博主在「AI 设置 → 重建知识库」做一次全量收录 / 升级（嵌入模型已固定）；此后发布 / 编辑 / 下架 / 删除由后端 `IndexJob` 队列同步，需保持 `python manage.py run_index_worker` 常驻或配置定时 `--once` 任务。
-- 后端已配置自动化测试（`blog/tests/` 119 项，外部依赖全部 mock）与 CI（`.github/workflows/ci.yml`：后端测试 + 前端构建 / ESLint）；前端仍无单测，回归依赖构建与手工验证。
+- 后端已配置自动化测试（`blog/tests/` 130 项，外部依赖全部 mock）与 CI（`.github/workflows/ci.yml`：后端测试 + 前端构建 / ESLint）；前端仍无单测，回归依赖构建与手工验证。
 - 生产部署需手工执行构建与 Nginx / ASGI 配置（详见根目录 README 的 FAQ Q8）；音乐上传仅做扩展名与大小校验，建议同时在 Nginx 层限制请求体大小。
 - SEO 为阶段 A（动态 meta / sitemap / robots / 分享预渲染页），未做 SSR/SSG；不执行 JS 的爬虫仅在 `/blog/<slug>` 由 Nginx 按 UA 重写到预渲染页；域名绝对地址需填 `VITE_SITE_URL` 与后端 `SITE_URL`。
 - 通道层默认单进程内存实现（memory），多 worker 部署需切换 redis 通道层（`CHANNEL_LAYER_BACKEND=redis`）。
