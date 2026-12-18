@@ -242,6 +242,11 @@ LIFE_UPLOAD_MAX_MB = env.int("LIFE_UPLOAD_MAX_MB", default=10)
 # 编辑器插图子目录名与单文件上传上限（MB）：文章正文 / 关于页 TinyMCE 粘贴、拖拽、本地选图
 BLOGS_DIR = env("BLOGS_DIR", default="blogs")
 BLOGS_UPLOAD_MAX_MB = env.int("BLOGS_UPLOAD_MAX_MB", default=10)
+# Word .docx 导入（POST /api/blogs/import-docx/，见 blog/docx_import.py）：
+# 文档大小上限（MB）/ 文档内图片数量上限 / 解压后总大小上限（MB，防 zip 炸弹）
+BLOGS_IMPORT_DOCX_MAX_MB = env.int("BLOGS_IMPORT_DOCX_MAX_MB", default=20)
+BLOGS_IMPORT_DOCX_MAX_IMAGES = env.int("BLOGS_IMPORT_DOCX_MAX_IMAGES", default=50)
+BLOGS_IMPORT_DOCX_MAX_UNZIPPED_MB = env.int("BLOGS_IMPORT_DOCX_MAX_UNZIPPED_MB", default=150)
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -265,6 +270,8 @@ REST_FRAMEWORK = {
         "ai-config-test": "10/min",
         # 文章摘要生成：每次会真实请求外部大模型（仅博主可用）
         "ai-summarize": "10/min",
+        # AI 智能排版分段：每次会真实请求外部大模型（仅博主可用）
+        "ai-format": "10/min",
         # ===== 认证相关（未登录按 IP 限速，防暴力尝试 / 验证码刷图）=====
         "auth-captcha": "60/min",
         "auth-login": "20/min",

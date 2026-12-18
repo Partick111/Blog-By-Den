@@ -30,6 +30,46 @@ def enqueue_index_job(slug: str, action: str) -> IndexJob:
     return IndexJob.objects.create(slug=slug, action=action)
 
 
+def pending_index_job_ids(slugs) -> list[int]:
+    """收集指定 slug 当前的 pending index 任务 id（知识库重建前调用）
+
+    只记录 id、不直接清理：重建期间文章若再次编辑，enqueue_index_job 会删掉旧
+    pending 并新建任务；重建完成后按 id + 仍为 pending 过滤，避免误吞新编辑任务。
+    """
+    slug_list = [str(slug).strip() for slug in (slugs or []) if str(slug or "").strip()]
+    if not slug_list:
+        return []
+    return list(
+        IndexJob.objects.filter(
+            slug__in=slug_list,
+            action=IndexJob.ACTION_INDEX,
+            status=IndexJob.STATUS_PENDING,
+        ).values_list("id", flat=True)
+    )
+
+
+def complete_index_jobs(job_ids, slugs=None) -> int:
+    """知识库重建成功后，把已被重建覆盖的 pending index 任务置为 done（返回更新条数）"""
+    ids = [int(pk) for pk in (job_ids or [])]
+    if not ids:
+        return 0
+    qs = IndexJob.objects.filter(
+        id__in=ids,
+        action=IndexJob.ACTION_INDEX,
+        status=IndexJob.STATUS_PENDING,
+    )
+    if slugs is not None:
+        slug_list = [str(slug).strip() for slug in slugs if str(slug or "").strip()]
+        if not slug_list:
+            return 0
+        qs = qs.filter(slug__in=slug_list)
+    return qs.update(
+        status=IndexJob.STATUS_DONE,
+        last_error="",
+        finished_at=timezone.now(),
+    )
+
+
 def article_payload(article: Article) -> dict:
     """把 Article 转为 rebuild / 单篇索引共用的载荷（结构化 section + 元数据）"""
     return {

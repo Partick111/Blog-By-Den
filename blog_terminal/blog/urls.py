@@ -16,6 +16,7 @@ from .content import (
 from .music import MusicDeleteView, MusicListView, MusicUploadView
 from .art import ArtCoverView, ArtDeleteView, ArtListView, ArtUploadView
 from .uploads import BlogImageUploadView, LifeImageUploadView
+from .docx_import import BlogDocxImportView
 
 urlpatterns = [
     # 认证
@@ -40,6 +41,7 @@ urlpatterns = [
     # 文章（内容入库：列表 / 检索 / 详情 / 发布 / 编辑 / 删除）——upload / publish 必须在 <slug> 之前匹配
     path("blogs/", views.ArticleListCreateView.as_view(), name="article-list"),
     path("blogs/upload/", BlogImageUploadView.as_view(), name="blog-image-upload"),
+    path("blogs/import-docx/", BlogDocxImportView.as_view(), name="blog-import-docx"),
     path("blogs/<str:slug>/publish/", views.ArticlePublishView.as_view(), name="article-publish"),
     path("blogs/<str:slug>/", views.ArticleDetailView.as_view(), name="article-detail"),
     # 文章统计（浏览量 / 点赞）
@@ -75,6 +77,7 @@ urlpatterns = [
     path("ai/config/", views.AIConfigView.as_view(), name="ai-config"),
     path("ai/config/test/", views.AIConfigTestView.as_view(), name="ai-config-test"),
     path("ai/summarize/", views.AISummarizeView.as_view(), name="ai-summarize"),
+    path("ai/segment/", views.AISegmentView.as_view(), name="ai-segment"),
     path("ai/rag/rebuild/", views.AIRagRebuildView.as_view(), name="ai-rag-rebuild"),
     path("ai/rag/status/", views.AIRagStatusView.as_view(), name="ai-rag-status"),
 ]

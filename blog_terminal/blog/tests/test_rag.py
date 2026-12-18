@@ -137,6 +137,135 @@ class TextExtractionTests(TestCase):
         self.assertEqual(plain[0].heading_path, "")
         self.assertEqual(plain[0].text, "纯文本内容")
 
+    def test_html_pre_with_br_keeps_line_breaks(self):
+        content = "<pre><code>line1<br>line2<br>line3</code></pre>"
+        drafts = article_to_text(Article(slug="p", title="P", content=content, format="html"))
+        self.assertEqual(len(drafts), 1)
+        self.assertIn("line1\nline2\nline3", drafts[0].text)
+
+    def test_plaintext_note_saved_as_markdown_keeps_lines_and_numbering(self):
+        content = (
+            "自动化测试学习笔记（整理修订版）\n"
+            "==========================================\n\n"
+            "一、基本概念\n\n"
+            "1. 自动化测试概念\n"
+            "自动化测试是把手工测试转为程序执行。\n\n"
+            "2. 接口测试\n"
+            "requests.get(url)\n\n"
+            "二、接口测试基础\n\n"
+            "1. 发送请求\n"
+            "resp = requests.get(url)\n"
+        )
+        drafts = article_to_text(Article(slug="n", title="N", content=content, format="markdown"))
+        self.assertEqual(len(drafts), 1)
+        draft = drafts[0]
+        self.assertEqual(draft.heading_path, "")
+        self.assertNotIn("## ", draft.text)
+        self.assertNotIn("====", draft.text)
+        self.assertIn("一、基本概念", draft.text)
+        self.assertIn("1. 自动化测试概念", draft.text)
+        self.assertIn("1. 发送请求", draft.text)
+
+
+class ImplicitHeadingSplitTests(TestCase):
+    """无标题标签的纯文本 / HTML 段落文章：隐式小节识别与完整保留"""
+
+    @staticmethod
+    def _html_lines(lines: list[str]) -> str:
+        return "".join(f"<p>{line}</p>" for line in lines if line.strip())
+
+    def test_three_waits_section_stays_in_one_chunk(self):
+        content = self._html_lines(
+            [
+                "三、Selenium Web 自动化",
+                "8. 八大元素定位",
+                "定位方式小结：id / name / class_name / tag_name。",
+                "9. 三大等待",
+                "（1）强制等待：import time 后 time.sleep(秒数)，死等固定时间；",
+                "（2）显式等待：对某个条件轮询等待，条件满足立即继续（默认每 0.5 秒轮询一次，超时抛 TimeoutException）：",
+                "from selenium.webdriver.support.wait import WebDriverWait",
+                "from selenium.webdriver.support import expected_conditions as EC",
+                "from selenium.webdriver.common.by import By",
+                "wait = WebDriverWait(driver, 5) # 1. 创建等待对象，最长等 5 秒",
+                "elem = wait.until(EC.presence_of_element_located((By.ID, \"kw\"))) # 2. until 传入等待条件",
+                "（3）隐式等待：driver.implicitly_wait(10)",
+                "设置查找元素时的全局等待上限：元素未立即出现时会轮询等待，出现则立即继续。",
+                "10. 页面数据交互",
+                "driver.find_element(By.ID, \"kw\").send_keys(\"selenium\")",
+            ]
+        )
+        drafts = article_to_text(Article(slug="note", title="自动化测试笔记", content=content, format="html"))
+        chunks = ai_rag.split_text(drafts)
+
+        wait_chunks = [c for c in chunks if "隐式等待" in c.text]
+        self.assertEqual(len(wait_chunks), 1)
+        wait = wait_chunks[0]
+        self.assertIn("（1）强制等待", wait.text)
+        self.assertIn("（2）显式等待", wait.text)
+        self.assertIn("（3）隐式等待", wait.text)
+        self.assertNotIn("页面数据交互", wait.text)
+        self.assertEqual(wait.heading_path, f"三、Selenium Web 自动化{PATH_SEP}9. 三大等待")
+
+        next_chunks = [c for c in chunks if "页面数据交互" in c.text]
+        self.assertEqual(len(next_chunks), 1)
+        self.assertEqual(
+            next_chunks[0].heading_path, f"三、Selenium Web 自动化{PATH_SEP}10. 页面数据交互"
+        )
+
+    def test_long_section_split_keeps_heading_path_and_title_prefix(self):
+        body = [
+            f"第 {i} 段说明：本段用于验证超长小节超过保留阈值后的递归切分行为。"
+            for i in range(1, 31)
+        ]
+        text = "\n".join(
+            ["三、Selenium Web 自动化", "8. 超长小节", *body, "9. 下一个", "下一个小节的内容。"]
+        )
+        chunks = ai_rag.split_text(text)
+
+        section_chunks = [
+            c for c in chunks if c.heading_path == f"三、Selenium Web 自动化{PATH_SEP}8. 超长小节"
+        ]
+        self.assertGreaterEqual(len(section_chunks), 2)
+        for chunk in section_chunks:
+            self.assertTrue(chunk.text.startswith("8. 超长小节"))
+        next_chunks = [
+            c for c in chunks if c.heading_path == f"三、Selenium Web 自动化{PATH_SEP}9. 下一个"
+        ]
+        self.assertEqual(len(next_chunks), 1)
+        self.assertIn("下一个小节的内容。", next_chunks[0].text)
+
+    def test_short_sections_in_same_chapter_are_grouped(self):
+        text = "\n".join(
+            [
+                "一、基本概念",
+                "1. 自动化测试概念",
+                "自动化测试是把手工测试转为程序执行。",
+                "2. 接口测试",
+                "接口测试针对后端接口发送请求并校验响应。",
+                "3. 单元测试",
+                "单元测试验证函数级别的最小单元。",
+            ]
+        )
+        chunks = ai_rag.split_text(text)
+        self.assertEqual(len(chunks), 1)
+        self.assertEqual(chunks[0].heading_path, "一、基本概念")
+        for heading in ("1. 自动化测试概念", "2. 接口测试", "3. 单元测试"):
+            self.assertIn(heading, chunks[0].text)
+
+    def test_implicit_heading_rules(self):
+        self.assertEqual(
+            ai_rag._implicit_heading("三、Selenium Web 自动化"), (2, "三、Selenium Web 自动化")
+        )
+        self.assertEqual(ai_rag._implicit_heading("9. 三大等待"), (3, "9. 三大等待"))
+        # 小数子编号允许带冒号；普通整数条目带冒号视为正文，不误判为小节标题
+        self.assertEqual(
+            ai_rag._implicit_heading("9.2 @unpack 的使用：解包"), (4, "9.2 @unpack 的使用：解包")
+        )
+        self.assertIsNone(ai_rag._implicit_heading("1. 针对链接：LINK_TEXT、PARTIAL_LINK_TEXT"))
+        self.assertIsNone(ai_rag._implicit_heading("    1. 代码里的编号"))
+        self.assertIsNone(ai_rag._implicit_heading("============"))
+        self.assertIsNone(ai_rag._explicit_md_heading("# 预期该用例失败：断言不通过"))
+
 
 @override_settings(
     AI_RAG_SCORE_THRESHOLD=0.35,
@@ -179,6 +308,45 @@ class HybridSearchTests(TestCase):
         self.assertGreaterEqual(res["bm25_coverage"], 0.5)
         self.assertAlmostEqual(res["best_sim"], 0.26)
         self.assertGreater(res["rrf_best"], 0.0)
+
+    def test_bm25_matches_heading_path_tokens(self):
+        # 关键词只出现在小节路径（heading_path）里，正文不含「三大 / 等待」
+        docs = [
+            {
+                "slug": "auto-test-notes",
+                "title": "自动化测试笔记",
+                "chunk_index": 0,
+                "text": "driver.implicitly_wait(10) 设置全局上限；元素未立即出现时轮询直至超时。",
+                "heading_path": "三、Selenium Web 自动化 > 9. 三大等待",
+                "tags": "[]",
+                "published_at": "2026-12-01",
+            },
+            {
+                "slug": "other-note",
+                "title": "另一篇笔记",
+                "chunk_index": 0,
+                "text": "完全不同主题的内容。",
+                "heading_path": "第一章",
+                "tags": "[]",
+                "published_at": "2026-12-02",
+            },
+            {
+                "slug": "third-note",
+                "title": "随笔",
+                "chunk_index": 0,
+                "text": "生活记录与日常随笔。",
+                "heading_path": "随笔",
+                "tags": "[]",
+                "published_at": "2026-12-03",
+            },
+        ]
+        client = FakeMilvus(rows=docs, hits=[_hit(docs[0], 0.26)])
+        with self._patched(client):
+            res = ai_rag.hybrid_search("三大等待")
+        self.assertTrue(res["has_content"])
+        self.assertEqual(res["docs"][0]["slug"], "auto-test-notes")
+        self.assertGreater(res["bm25_best"], 0.0)
+        self.assertGreaterEqual(res["bm25_coverage"], 0.5)
 
     def test_strong_vector_hits_without_keyword_evidence(self):
         client = FakeMilvus(rows=DOCS, hits=[_hit(DOCS[1], 0.61)])

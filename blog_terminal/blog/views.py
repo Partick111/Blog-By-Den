@@ -27,7 +27,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from . import ai_graph, ai_rag, indexing
+from . import ai_graph, ai_rag, ai_segment, indexing
 from .ai_graph import make_llm, run_qa
 from .assets import remove_blog_folder, settle_blog_html, settle_blog_url
 from .captcha import issue_captcha, verify_captcha
@@ -767,6 +767,84 @@ class AISummarizeView(APIView):
         return Response({"summary": summary[: self.MAX_SUMMARY]})
 
 
+class AISegmentView(APIView):
+    """POST /api/ai/segment/ 用当前用户配置的大模型对正文做语义分段与标题识别（仅博主）
+
+    请求：{ text }（纯文本，段落之间以换行分隔；偏移按该文本计算，不截断）
+    响应：{ paragraphs: [{ start, end, type }] }，type 为 paragraph / h2 / h3 / h4；
+          前端按偏移拆分原 DOM 保留行内样式。模型输出不合法时自动重试一次。
+    """
+
+    permission_classes = [IsAuthenticated]
+    # 每用户 10 次/分钟：每次都会真实请求外部大模型（输出不合法重试会再消耗一次）
+    throttle_scope = "ai-format"
+
+    def post(self, request):
+        denied = require_superuser(request)
+        if denied:
+            return denied
+        text = str(request.data.get("text") or "")
+        if not text.strip():
+            return Response(
+                {"detail": "正文为空，无法进行 AI 排版"}, status=status.HTTP_400_BAD_REQUEST
+            )
+        if len(text) > ai_segment.MAX_INPUT:
+            return Response(
+                {
+                    "detail": (
+                        f"正文过长（{len(text)} 字），"
+                        f"AI 排版仅支持 {ai_segment.MAX_INPUT} 字以内"
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        cfg = AIConfig.load(request.user)
+        if not (cfg.llm_model and cfg.llm_base_url and cfg.llm_api_key):
+            return Response(
+                {"detail": "请先在 AI 设置中配置大模型（模型 / 接口地址 / API Key）"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            api_key = cfg.llm_api_key_plain
+        except SecretCryptoError as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            llm = make_llm(cfg.llm_base_url, cfg.llm_model, api_key, timeout=45)
+        except Exception as e:  # noqa: BLE001
+            return Response(
+                {"detail": f"AI 排版失败：{type(e).__name__}: {str(e)[:200]}"},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        # 模型输出不合法（非 JSON / 偏移越界 / 未覆盖全文等）时附带失败原因重试一次
+        feedback: str | None = None
+        last_err = "未知错误"
+        for _attempt in range(2):
+            prompt = ai_segment.build_prompt(text, feedback=feedback)
+            try:
+                reply = llm.invoke(prompt)
+                raw = str(reply.content or "")
+            except Exception as e:  # noqa: BLE001
+                return Response(
+                    {"detail": f"AI 排版失败：{type(e).__name__}: {str(e)[:200]}"},
+                    status=status.HTTP_502_BAD_GATEWAY,
+                )
+            spans, err = ai_segment.parse_llm_reply(raw, text)
+            if spans is not None:
+                return Response({"paragraphs": spans})
+            last_err = err or "未知错误"
+            feedback = last_err
+        return Response(
+            {
+                "detail": (
+                    f"AI 返回的分段结果不合法（{last_err}），请重试或改用「整理段落」"
+                )
+            },
+            status=status.HTTP_502_BAD_GATEWAY,
+        )
+
+
 class AIRagRebuildView(APIView):
     """POST /api/ai/rag/rebuild/ 全量重建知识库（仅博主；无参，后端读取全部已发布文章）
 
@@ -781,6 +859,12 @@ class AIRagRebuildView(APIView):
         denied = require_superuser(request)
         if denied:
             return denied
+        # 先记录已发布文章的 pending index 任务 id，再读重建快照：
+        # 重建期间文章若再次编辑/发布，新任务不会被本轮清理误标为 done
+        published_slugs = list(
+            Article.objects.filter(status=Article.STATUS_PUBLISHED).values_list("slug", flat=True)
+        )
+        pending_job_ids = indexing.pending_index_job_ids(published_slugs)
         payloads = indexing.published_article_payloads()
         if not payloads:
             return Response({"detail": "没有可索引的已发布文章"}, status=status.HTTP_400_BAD_REQUEST)
@@ -790,6 +874,13 @@ class AIRagRebuildView(APIView):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         except ai_rag.RAGError as e:
             return Response({"detail": str(e)}, status=status.HTTP_502_BAD_GATEWAY)
+        # 重建已覆盖快照内全部已发布文章：把对应 pending index 任务置 done，避免 worker 重复嵌入。
+        # 清理属于收尾优化：失败不能推翻已切换成功的重建结果，仅记日志，任务留给 worker 幂等补做
+        if not stats.get("failed") and stats.get("indexed", 0) > 0:
+            try:
+                indexing.complete_index_jobs(pending_job_ids, [item["slug"] for item in payloads])
+            except Exception as e:  # noqa: BLE001
+                logger.warning("重建知识库后清理 pending index 任务失败（不影响重建结果）：%s", e)
         return Response({"ok": True, **stats})
 
 

@@ -164,6 +164,37 @@ export async function uploadArticleImage(file: Blob, filename?: string): Promise
   throw new Error(data?.detail ?? `HTTP ${res.status}`)
 }
 
+/**
+ * 导入 Word .docx（仅博主，multipart + JWT）：后端 mammoth 解析为语义 HTML，
+ * 内嵌图片已写入 /media/blogs/_drafts/ 并替换为草稿区 URL；
+ * 返回 { html, warnings }，调用方再经 preparePastedHtml 清洗后插入编辑器。
+ */
+export async function importDocxToHtml(file: File): Promise<{ html: string; warnings: string[] }> {
+  const form = new FormData()
+  form.append('file', file, file.name || 'document.docx')
+  const token = readStoredToken()
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}/blogs/import-docx/`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form
+    })
+  } catch {
+    throw new Error('后端不可达，请确认服务已启动')
+  }
+  const data = (await res.json().catch(() => null)) as {
+    ok?: boolean
+    detail?: string
+    html?: string
+    warnings?: string[]
+  } | null
+  if (res.ok && data?.ok && typeof data.html === 'string') {
+    return { html: data.html, warnings: Array.isArray(data.warnings) ? data.warnings : [] }
+  }
+  throw new Error(data?.detail ?? `HTTP ${res.status}`)
+}
+
 /* ============ 对外统一接口 ============ */
 
 /** 文章列表（可选关键词，匹配标题 / 摘要 / slug；由后端数据库检索） */

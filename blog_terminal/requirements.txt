@@ -11,6 +11,8 @@ django-environ>=0.14
 cryptography>=42.0
 # 图片处理（照片墙 / 生活记录配图缩略图生成，见 blog/thumbnails.py）
 Pillow>=10.0
+# Word .docx 导入解析（见 blog/docx_import.py）
+mammoth>=1.8
 # ===== AI / RAG（LangChain + LangGraph + Milvus 向量库）=====
 langchain>=1.4
 langgraph>=1.2

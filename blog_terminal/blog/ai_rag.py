@@ -41,7 +41,7 @@ from pymilvus import DataType, MilvusClient
 from rank_bm25 import BM25Okapi
 
 from . import ai_embed
-from .article_text import ChunkDraft
+from .article_text import PATH_SEP, ChunkDraft
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +120,154 @@ def _split_plain(text: str) -> list[str]:
     return [c for c in chunks if c]
 
 
+# 隐式小节标题（无标题标签的纯文本 / 粘贴文章）：常见中文编号短行，如
+# 「一、基本概念」「9. 三大等待」「9.1 基本用法」。仅当独立成行、长度 <= 40 且不含
+# 句读标点时视为小节边界（「1. 针对链接：LINK_TEXT」这类正文条目不会误判）；
+# 「（1）强制等待」等条目保留在小节内，避免把一个小节拆散。
+_IMPLICIT_CHAPTER_RE = re.compile(r"^[一二三四五六七八九十百零]+[、.．]\s*\S")
+_IMPLICIT_NUMBER_RE = re.compile(r"^(\d+(?:\.\d+)*)(?:[、.．]\s*|\s+)(\S.*)$")
+_EXPLICIT_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$")
+_DECOR_LINE_RE = re.compile(r"^[=\-*#_~·—–]{3,}$")
+_IMPLICIT_HEADING_MAX_LEN = 40
+_IMPLICIT_HEADING_BANNED = frozenset("：:；;。，,？?=")
+# 略超 chunk_size 的完整小节整块保留，避免 500 字符硬上限把「三大等待」这类小节拆散
+_SECTION_KEEP_RATIO = 1.5
+
+
+def _explicit_md_heading(line: str) -> tuple[int, str] | None:
+    """识别 # 标题行 → (级别, 标题)；排除长句 / 含句读标点的代码注释（如 "# 预期该用例失败：..."）"""
+    if not line or line[0].isspace():
+        return None
+    text = line.strip()
+    if _DECOR_LINE_RE.match(text):
+        return None
+    match = _EXPLICIT_HEADING_RE.match(text)
+    if not match:
+        return None
+    title = match.group(2).strip()
+    if not title or len(title) > _IMPLICIT_HEADING_MAX_LEN:
+        return None
+    if any(ch in _IMPLICIT_HEADING_BANNED for ch in title):
+        return None
+    return len(match.group(1)), title
+
+
+def _implicit_heading(line: str) -> tuple[int, str] | None:
+    """识别隐式小节标题行 → (级别, 标题)；缩进行 / 代码 / 显式标题 / 句子不算"""
+    if not line or line[0].isspace():
+        return None
+    text = line.strip()
+    if not text or len(text) > _IMPLICIT_HEADING_MAX_LEN:
+        return None
+    if _EXPLICIT_HEADING_RE.match(text) or _DECOR_LINE_RE.match(text):
+        return None
+    match = _IMPLICIT_NUMBER_RE.match(text)
+    sub_number = bool(match and "." in match.group(1))
+    # 子编号（7.1 / 9.2）允许带冒号（如 "9.2 @unpack 的使用：解包"）；普通整数条目带冒号视为正文
+    if not sub_number and any(ch in _IMPLICIT_HEADING_BANNED for ch in text):
+        return None
+    if _IMPLICIT_CHAPTER_RE.match(text):
+        return 2, text
+    if match:
+        return (4 if sub_number else 3), text
+    return None
+
+
+def _split_structured_section(text: str, base_path: str) -> list[ChunkDraft] | None:
+    """无显式标题文章：按隐式小节标题重切 section（无标题行返回 None，沿用原切分）
+
+    - 小节文本保留自己的标题行，heading_path 追加「章 > 小节」路径；
+    - 同一章下的短小节合并成块（避免「一、基本概念」被拆成多个几十字的碎块）；
+    - 略超 chunk_size（<= 1.5 倍）的小节整块保留，超长小节再递归切分并补回小节标题。
+    """
+    lines = (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    heads: list[tuple[int, int, str, str]] = []
+    for idx, line in enumerate(lines):
+        found = _explicit_md_heading(line) or _implicit_heading(line)
+        if found:
+            heads.append((idx, found[0], found[1], line.strip()))
+    if not heads:
+        return None
+
+    base_path = (base_path or "").strip()
+    base_parts = [p.strip() for p in base_path.split(PATH_SEP) if p.strip()] if base_path else []
+
+    def clean_lines(raw: list[str]) -> str:
+        return "\n".join(ln for ln in raw if not _DECOR_LINE_RE.match(ln.strip())).strip()
+
+    segments: list[dict] = []
+    stack: list[tuple[int, str]] = []
+    for pos, (line_idx, level, title, heading_line) in enumerate(heads):
+        end = heads[pos + 1][0] if pos + 1 < len(heads) else len(lines)
+        while stack and stack[-1][0] >= level:
+            stack.pop()
+        stack.append((level, title))
+        path_parts = list(base_parts)
+        if level <= 2 and path_parts and _IMPLICIT_CHAPTER_RE.match(path_parts[-1]):
+            # base_path 本身是旧章标题（显式 H2），新的隐式章标题替换它，避免路径叠两个章
+            path_parts = path_parts[:-1]
+        for _, name in stack:
+            if name not in path_parts:
+                path_parts.append(name)
+        body = clean_lines(lines[line_idx + 1 : end])
+        if not body:
+            # 纯标题行（如「一、基本概念」后面直接跟数字小节）：只入路径栈，不单独成块
+            continue
+        parent_path = PATH_SEP.join(path_parts[:-1]) or base_path
+        group = parent_path if parent_path else (PATH_SEP.join(path_parts) if level <= 2 else "")
+        segments.append(
+            {
+                "title": title,
+                "heading_line": heading_line,
+                "path": PATH_SEP.join(path_parts),
+                "group": group,
+                "text": f"{heading_line}\n\n{body}",
+            }
+        )
+    if not segments:
+        return None
+
+    result: list[ChunkDraft] = []
+    preamble = clean_lines(lines[: heads[0][0]])
+    if preamble:
+        for chunk in _split_plain(preamble):
+            result.append(ChunkDraft(text=chunk, heading_path=base_path))
+
+    chunk_size = int(settings.AI_RAG_CHUNK_SIZE or 500)
+    keep_limit = int(chunk_size * _SECTION_KEEP_RATIO)
+    buf: list[dict] = []
+
+    def flush() -> None:
+        if not buf:
+            return
+        merged = "\n\n".join(item["text"] for item in buf).strip()
+        path = buf[0]["path"] if len(buf) == 1 else buf[0]["group"]
+        if merged:
+            result.append(ChunkDraft(text=merged, heading_path=path))
+        buf.clear()
+
+    for seg in segments:
+        seg_text = seg["text"]
+        if len(seg_text) > keep_limit:
+            flush()
+            for idx, part in enumerate(_split_plain(seg_text)):
+                if idx > 0 and not part.lstrip().startswith(seg["heading_line"]):
+                    part = f"{seg['heading_line']}\n{part}"
+                result.append(ChunkDraft(text=part, heading_path=seg["path"]))
+        elif len(seg_text) > chunk_size:
+            flush()
+            result.append(ChunkDraft(text=seg_text, heading_path=seg["path"]))
+        else:
+            if buf and (
+                buf[0]["group"] != seg["group"]
+                or len("\n\n".join(item["text"] for item in buf)) + 2 + len(seg_text) > chunk_size
+            ):
+                flush()
+            buf.append(seg)
+    flush()
+    return result
+
+
 def _coerce_drafts(value) -> list[ChunkDraft]:
     """把 str / ChunkDraft 列表 / dict 列表统一规范为 ChunkDraft 列表"""
     if value is None:
@@ -145,10 +293,18 @@ def _coerce_drafts(value) -> list[ChunkDraft]:
 
 
 def split_text(drafts: list[ChunkDraft] | str) -> list[ChunkDraft]:
-    """按 section 内分块并继承 heading_path；传 str 时按单个无标题 section 兼容处理"""
+    """按 section 内分块并继承 heading_path；传 str 时按单个无标题 section 兼容处理
+
+    无显式标题的文章（纯文本粘贴 / HTML 段落）会先按隐式小节标题（一、 / 9. / 9.1）
+    拆出小节路径，再在阈值内保持小节完整，避免「三大等待」这类小节被 500 字符硬切散。
+    """
     result: list[ChunkDraft] = []
     for draft in _coerce_drafts(drafts):
         heading_path = (draft.heading_path or "").strip()
+        structured = _split_structured_section(draft.text or "", heading_path)
+        if structured is not None:
+            result.extend(structured)
+            continue
         for chunk in _split_plain(draft.text or ""):
             result.append(ChunkDraft(text=chunk, heading_path=heading_path))
     return result
@@ -934,7 +1090,14 @@ def _get_bm25(client: MilvusClient):
     docs = _all_chunks(client)
     if not docs:
         return None, []
-    corpus = [list(jieba.cut(f"{d.get('title') or ''} {d.get('text') or ''}")) for d in docs]
+    corpus = [
+        list(
+            jieba.cut(
+                f"{d.get('title') or ''} {d.get('heading_path') or ''} {d.get('text') or ''}"
+            )
+        )
+        for d in docs
+    ]
     bm25 = BM25Okapi(corpus)
     with _bm25_lock:
         _bm25_state["collection"] = collection
@@ -992,8 +1155,12 @@ def _bm25_signal(
     best_idx = top_positive[0]
     best_score = float(scores[best_idx])
     row = corpus_docs[best_idx]
-    # 与 _get_bm25 语料分词完全一致：标题 + 正文
-    doc_tokens = set(jieba.cut(f"{row.get('title') or ''} {row.get('text') or ''}"))
+    # 与 _get_bm25 语料分词完全一致：标题 + 小节路径 + 正文
+    doc_tokens = set(
+        jieba.cut(
+            f"{row.get('title') or ''} {row.get('heading_path') or ''} {row.get('text') or ''}"
+        )
+    )
     unique_tokens = list(dict.fromkeys(tokens))
     matched = sum(1 for token in unique_tokens if token in doc_tokens)
     return best_score, matched / len(unique_tokens)

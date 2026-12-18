@@ -121,7 +121,7 @@ blog/
 │   ├── main.ts                   # 应用入口：Pinia、Router、主题变量与日夜主题初始化
 │   ├── App.vue                   # 根组件：AppLayout + 路由过渡动画
 │   ├── consts.ts                 # 全局常量（卡片间距、动画延迟、localStorage 前缀）
-│   ├── api/                      # 数据访问层（文章 CRUD blog.ts、站点内容 content.ts、统计 stats.ts、AI 助手 ai.ts、axios 封装 client.ts）
+│   ├── api/                      # 数据访问层（文章 CRUD / 图片上传 / .docx 导入 blog.ts、站点内容 content.ts、统计 stats.ts、AI 助手 / 摘要 / 排版 ai.ts、axios 封装 client.ts）
 │   ├── components/               # 通用组件（AI 入口、音乐歌单、弹窗、ImageLightbox 大图预览等）+ cards/ 首页卡片 + icons/
 │   ├── composables/              # useCenter / useSize 响应式视口封装、useAiChat（AI 流式对话 + 会话管理）、usePageMeta（动态 meta / OG / JSON-LD）
 │   ├── config/                   # site-content.json 站点配置、card-styles.json 卡片布局、ai-models.ts 模型预设
@@ -130,7 +130,7 @@ blog/
 │   ├── stores/                   # Pinia stores（config / theme / size / center / auth / read-articles / music / share-links / life-records / projects）
 │   ├── styles/                   # globals.css 全局样式、article.css 正文排版、theme.css 主题
 │   ├── types/                    # blog.ts 文章类型、content.ts 站点内容类型（项目 / 生活 / 分享 / 关于）
-│   ├── utils/                    # markdown 渲染、主题注入、认证存储/事件、Tinymce 配置、article-text（纯文本校验/摘要）、cn、噪点背景
+│   ├── utils/                    # markdown 渲染、主题注入、认证存储/事件、TinyMCE 配置（粘贴清洗 / 导入 Word / AI 排版）、html-clean（规则分段与清洗）、article-text、cn、噪点背景
 │   └── views/                    # 页面：HomeView / BlogListView / BlogDetailView / BlogEditView / AboutView / ProjectListView / LifeView / ShareView
 └── dist/                         # 构建产物（可重新生成，不参与交接）
 ```
@@ -139,14 +139,15 @@ blog/
 
 | 路径 | 说明 |
 | --- | --- |
-| `src/api/blog.ts` | 文章数据接口（服务端 Article 表为唯一数据源）：列表 / 详情 / 发布 / 编辑 / 删除、分类；接口失败如实抛错，不做本地降级 |
+| `src/api/blog.ts` | 文章数据接口（服务端 Article 表为唯一数据源）：列表 / 详情 / 发布 / 编辑 / 删除、分类；另含编辑器图片上传 `uploadArticleImage` 与 Word 导入 `importDocxToHtml`（`POST /blogs/import-docx/`）；接口失败如实抛错，不做本地降级 |
 | `src/api/content.ts` | 站点内容接口（服务端为唯一数据源）：我的项目 / 生活记录 / 分享链接 / 关于页；读接口游客可用、写接口仅博主，失败抛错（文案取后端 detail），不做本地降级；生活配图上传 `POST /life/upload/` 返回原图 + 缩略图（`{ url, thumb }`） |
 | `src/api/stats.ts` | 文章统计接口（Django 后端）：单篇统计 / 浏览量 +1 / 点赞（一人一赞）/ 列表批量统计 |
 | `src/api/client.ts` | axios 实例封装：`baseURL` 与超时、JWT 注入（请求拦截器）、401 自动登出与弹窗引导（响应拦截器） |
 | `src/config/site-content.json` | 站点文案、主题色、背景色、美术图、社交按钮、备案信息等 |
 | `src/config/card-styles.json` | 首页卡片宽高、偏移与入场顺序 |
 | `src/utils/markdown.ts` | Markdown 渲染链路：marked 解析 + shiki 代码高亮（含复制按钮）+ KaTeX 公式 + DOMPurify 清洗 + 标题锚点/TOC 收集；另提供 `enhanceHtmlContent` 增强富文本 HTML（编辑保存的文章同样高亮 / 公式 / 锚点） |
-| `src/utils/tinymce.ts` | TinyMCE 自托管初始化配置（`makeTinyMceInit`），写文章弹窗、文章编辑页与关于页编辑共用 |
+| `src/utils/tinymce.ts` | TinyMCE 自托管初始化配置（`makeTinyMceInit`），写文章弹窗、文章编辑页与关于页编辑共用；含粘贴预处理（规则分段 / Word 标题与列表识别 / 列表结构整理 / 保守多级编号标题 / 空段清理 / 破图占位）、剪贴板单图上传与工具栏「整理段落」「导入 Word」「AI 排版」 |
+| `src/utils/html-clean.ts` | 编辑器 / 渲染端共用的 HTML 清洗：剥 Word 特征、拆平 div、段内 br 拆分、Word 标题 / 列表识别、列表结构整理（重复标记剥离 / 空壳 li 提升 / 相邻列表合并）、保守多级编号标题识别、空段清理、Word 本地破图占位、内联颜色夜间亮度自适应；导出 `normalizeEditorHtml` / `preparePastedHtml` |
 | `src/utils/article-text.ts` | 仅保留 `htmlToPlainText`：正文纯文本提取，用于表单非空校验与 AI 摘要输入（RAG 结构化提取已移到后端，不再由前端提交纯文本） |
 | `src/composables/usePageMeta.ts` | 页面 SEO 元信息组合式函数：写入 / 更新 title、description、OG、Twitter Card、canonical 与 JSON-LD（文章详情为 `BlogPosting`）；`VITE_SITE_URL` 拼装绝对地址（未设置输出相对路径）；`resetPageMeta` 供路由切换清理上一页动态标签 |
 | `src/stores/` | 主题、视口、站点配置、登录态、已读记录等状态 |
@@ -173,6 +174,7 @@ blog/
 | 编辑文章 | `PUT /blogs/<slug>/` | 仅博主；全量提交 title / category / content，slug 不变；发布态写入 `IndexJob`（下架产生 `delete` 任务） |
 | 删除文章 | `DELETE /blogs/<slug>/` | 仅博主；物理删除，并级联清理同 slug 的统计与点赞记录；同一事务内写入 `IndexJob` delete 任务（向量由后端队列清理） |
 | 分类列表 | `GET /categories/` | 游客；返回固定分类清单（fullstack / videoclip / ai），发布 / 编辑表单下拉用 |
+| 导入 Word | `POST /blogs/import-docx/` | 仅博主；multipart 字段 `file`（仅 `.docx`，≤20MB、图片 ≤50 张、解压后 ≤150MB）；先由 `docx_math.py` 将 Word 原生公式（OMML）转为 `$...$` / `$$...$$` LaTeX 文本（阅读页 KaTeX 渲染），再由 `docx_structure.py` 解析 `document.xml` / `styles.xml` / `numbering.xml` 生成段落计划（标题样式与继承链、自动编号文本还原、多级编号视觉标题 / 普通段落判定、无样式视觉标题保守转 h2、连续代码段合并 `<pre><code>`），再经 mammoth `transform_document` 重建语义 HTML（Title→h1、Heading 1/2/3→h2/h3/h4），内嵌图片与 EMF / WMF 公式图片（Windows 用 Pillow GDI，Linux 用本机 soffice / inkscape 转 PNG）校验后写入 `media/blogs/_drafts/` 并替换 URL；返回 `{ ok, html, warnings }`（不支持的图片 / 转换失败的公式图片跳过并占位提示） |
 
 **站点内容接口（我的项目 / 生活记录 / 分享链接 / 关于页，`src/api/content.ts`）**
 
@@ -201,7 +203,7 @@ blog/
 | `src/stores/auth.ts` | `AUTH_LOGIN_ENDPOINT` 等 | `'/auth/login/'` 等 | 相对 `API_BASE=/api`；登录/注册 `POST { username, password, invite_code? }` → `{ token, refresh, user }`，`/auth/me/` 受保护、`/auth/logout/` 登出；密码至少 8 位（登录不校验长度，注册 / 重置 / 改密校验）；`VITE_REGISTRATION_INVITE_REQUIRED=true` 时注册必填邀请码并显示输入框；认证全部走后端，无本地占位分支 |
 | `src/components/AIChatEntry.vue` | — | — | AI 助手面板：WebSocket 流式问答（左上角图标菜单：新建对话 / 历史记录；历史会话可进入继续聊 / 删除 / 返回）、回答来源展示、标题栏「设置」按钮（仅登录可见，打开 AISettingsModal） |
 | `src/composables/useAiChat.ts` | — | — | AI 流式对话 composable：WS 连接与重连（先取一次性 ticket，`?ticket=` 握手；4402 自动重取重连、4401 凭证过期引导重新登录）、token 流式渲染（done 以完整回复覆盖）、会话（thread_id）管理 |
-| `src/api/ai.ts` | — | — | AI 助手接口封装：WS 一次性连接票据（`/ai/ws-ticket/`）、问答（REST 兜底）、模型配置（读 / 存 / 测试）、知识库（全量重建无参 / 状态）、会话历史（列表 / 详情 / 删除），已全部接入真实后端（已移除 `ragIndexArticle` / `ragDeleteArticle`） |
+| `src/api/ai.ts` | — | — | AI 助手接口封装：WS 一次性连接票据（`/ai/ws-ticket/`）、问答（REST 兜底）、模型配置（读 / 存 / 测试）、文章摘要（`/ai/summarize/`）、AI 排版（`/ai/segment/`）、知识库（全量重建无参 / 状态）、会话历史（列表 / 详情 / 删除），已全部接入真实后端（已移除 `ragIndexArticle` / `ragDeleteArticle`） |
 | `src/config/ai-models.ts` | — | — | 大模型预设清单：厂商 → 接口地址（选择后自动填充）+ 常见模型列表（嵌入模型全站固定，不参与配置） |
 
 认证与 AI 请求统一走 `src/api/client.ts` 的 axios 实例：请求自动携带 `Authorization: Bearer <token>`，响应 401 时清除本地登录态并弹登录窗引导重新登录（事件机制见 `src/utils/auth-events.ts`）。开发期 `/api`、`/media` 请求与 `/ws` WebSocket 均由 `vite.config.ts` 的 `server.proxy` 转发到 `http://127.0.0.1:8080`。
@@ -261,7 +263,8 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 | 读取配置 | `GET /ai/config/` | 登录，读取自己的配置（API Key 打码返回） |
 | 保存配置 | `PUT /ai/config/` | 登录即可；**按用户隔离**保存自己的大模型配置，`api_key` 传空或原打码值表示不修改 |
 | 测试连通性 | `POST /ai/config/test/` | 登录；`{ kind: 'llm', model, base_url, api_key }` → `{ ok, detail }`（测试自己的大模型配置，SSRF 校验 + 禁止跟随重定向）；`{ kind: 'embed' }` 测试全站固定嵌入模型**仅博主**可用（普通用户 403「仅博主可测试全站嵌入模型」） |
-| 重建知识库 | `POST /ai/rag/rebuild/` | 仅博主；无参（后端读取全部已发布文章原文 → 结构化提取 → 写入版本化影子集合校验 → 原子切换活跃指针；失败清理新集合，旧知识库不变） |
+| AI 排版 | `POST /ai/segment/` | 博主；`{ text }`（≤8000 字）→ `{ paragraphs: [{ start, end, type }] }`（0 基、左闭右开字符偏移，`type` ∈ `paragraph` / `h2` / `h3` / `h4`）；后端校验偏移有序不重叠、覆盖全部非空白字符，模型输出非法时带反馈重试一次（两次失败 502）；使用用户自配大模型（timeout 45s），限流 `ai-format: 10/min` |
+| 重建知识库 | `POST /ai/rag/rebuild/` | 仅博主；无参（后端读取全部已发布文章原文 → 结构化提取 → 写入版本化影子集合校验 → 原子切换活跃指针；失败清理新集合，旧知识库不变；成功后将已覆盖文章的 pending index 任务置 done，重建期间新入队任务不受影响；收尾清理 best-effort，失败仅记 WARNING 不推翻重建结果） |
 | 知识库状态 | `GET /ai/rag/status/` | 仅博主；Milvus 连接 / 活跃集合名 `collection` / 文章数 / 分块数 / 已索引 slug |
 | 会话列表 | `GET /ai/threads/` | 登录；`{ threads: [{ id, title, updated_at }] }`（按最近活跃排序，最多 50 条） |
 | 会话详情 | `GET /ai/threads/<id>/` | 登录（校验归属）；会话信息 + 全量消息（从 checkpointer 最新状态回读，含来源） |
@@ -271,21 +274,21 @@ AI 助手已从「前端模拟回复」升级为完整 RAG 问答系统（流式
 
 1. 启动 Milvus（见第 3 节）与后端；后端依赖新增 langchain / langgraph / langchain-openai / langchain-text-splitters / pymilvus / rank_bm25 / jieba / lxml / markdown-it-py（已写入 `requirements.txt`）；执行 `python manage.py migrate`（含 `0013_indexjob`）。
 2. 任意登录用户 → 打开 AI 助手面板 → 点标题栏「设置」（关闭按钮左侧）→ 配置**自己的大模型**（选择厂商后接口地址自动生成，也可选「自定义」手动填写；填入 API Key 后可点「测试连通性」验证）。嵌入模型全站固定，无需也不能配置。
-3. 存量文章与旧版集合升级：博主账号在设置弹窗「知识库」区块点「重建知识库」做一次全量收录（无参；后端读取数据库全部已发布文章原文，由 `blog/article_text.py` 结构化提取 → 写入版本化影子集合校验 → 原子切换活跃集合指针，失败自动清理新集合且旧知识库不变；旧 schema 集合经此次重建升级为新结构）。
+3. 存量文章与旧版集合升级：博主账号在设置弹窗「知识库」区块点「重建知识库」做一次全量收录（无参；后端读取数据库全部已发布文章原文，由 `blog/article_text.py` 结构化提取 → 写入版本化影子集合校验 → 原子切换活跃集合指针，失败自动清理新集合且旧知识库不变；旧 schema 集合经此次重建升级为新结构；重建成功后已覆盖文章的 pending index 任务置 done，避免 worker 重复嵌入）。
 4. 启动后台 worker：`python manage.py run_index_worker`（常驻，空队列每 5 秒轮询；或 cron / systemd timer 定时 `python manage.py run_index_worker --once`）。此后发布 / 编辑文章在同一事务写入 `IndexJob`，由 worker 异步同步向量库（同 slug 稳定主键覆盖并清理尾部残留）；下架 / 删除入队 `delete` 任务清理对应向量；AI 面板提问即走「知识库检索 → 未命中联网搜索」流程，回答逐字流式渲染、下方展示来源（博客文章可点击跳转，网页为新窗口外链）；点击面板左上角图标可新建对话或查看历史记录（历史会话由 checkpointer 持久化，支持进入继续聊与删除）。
 
 **说明与约束**
 
 - 嵌入模型全站固定（`openai:text-embedding-3-small`，1536 维，服务端 `settings.AI_EMBED_*`）；如需更换，修改服务端配置并重建知识库（向量空间会变化；acedata 的 ada-002 实测语义区分失效，请勿换回）。
 - **索引同步已后端化**：前端不再调用 `POST /ai/rag/index/`、`POST /ai/rag/delete/`（这两个接口及路由已删除），也不再向重建接口传文章纯文本；`src/utils/article-text.ts` 仅保留 `htmlToPlainText` 用于表单非空校验与 AI 摘要。
-- **后台 worker 必须运行**：`IndexJob` 任务按 `select_for_update(skip_locked=True)` 认领，失败累计 attempts（3 次置 failed），活跃集合仍为旧 schema 时保持 pending 不计次数、等待重建后继续；检索端 `ai_graph` 会按数据库 published 状态过滤孤儿 / 草稿向量。
+- **后台 worker 必须运行**：`IndexJob` 任务按 `select_for_update(skip_locked=True)` 认领，失败累计 attempts（3 次置 failed），活跃集合仍为旧 schema 时保持 pending 不计次数、等待重建后继续；重建知识库成功后，快照内已覆盖文章的 pending index 任务会直接置 done，避免 worker 重复嵌入；检索端 `ai_graph` 会按数据库 published 状态过滤孤儿 / 草稿向量。
 - **部署注意**：上线需 `pip install -r requirements.txt`（新增 `markdown-it-py>=3.0`）、执行 `migrate` 并配置 worker（systemd 示例见 `blog_terminal/deploy/blog-index-worker.service.example`）；`.rag_active_collection.json` 为运行时活跃集合指针（已加入 `.gitignore`），与 `.rag_embed_meta.json` 一同由后端原子写入。
 - 所有模型接口走 OpenAI 兼容协议（`langchain-openai` 直连），预设含 DeepSeek / 阿里云百炼 / 智谱 / Kimi / 硅基流动 / OpenAI / 本地 Ollama 与自定义。
 - 联网搜索优先官方搜索 API（后端 `.env` 配 `WEB_SEARCH_PROVIDER` = `tavily` / `serper` / `brave` 与 `WEB_SEARCH_API_KEY`），未配置或失败且 `WEB_SEARCH_FALLBACK_BING=true`（默认）时回退 Bing 网页搜索（免 Key）；结果按规范化 query 缓存 `WEB_SEARCH_CACHE_TTL`（默认 600s）；来源仅保留清洗后的 http/https 链接；仅在知识库未命中时使用（最多 5 条，无有效结果或信息不足时直接拒答）。
 - **配置权限**：所有登录用户都可以在设置弹窗配置自己的大模型（对话消耗各自账号的额度，互不影响）；知识库全量重建仅博主（`is_superuser`）可操作（嵌入额度由站点统一承担）。API Key 仅保存在后端数据库（按用户隔离），前端不回显明文。
 - **WebSocket 依赖**：后端以 ASGI（daphne）方式启动（`channels` / `daphne` 已加入 `requirements.txt`，`daphne` 置于 `INSTALLED_APPS` 首位后 `runserver` 自动接管）；生产部署需由反向代理（Nginx 等）将 `/ws/` 转发到 ASGI 服务（保留 Upgrade 头），`/api` 同理转发。
 - **成本与注册策略**：全站嵌入调用受 `AI_EMBED_DAILY_BUDGET`（默认 0=不限）日预算保护，超限时问答 / 重建返回「今日 AI 检索额度已用完，请明天再试」；公开注册可用后端 `ALLOW_REGISTRATION=false` 关闭，或用 `REGISTRATION_INVITE_CODE` 启用邀请码（前端设 `VITE_REGISTRATION_INVITE_REQUIRED=true` 显示邀请码输入框）；
-- **检索评测与自动化测试**：调阈值前先跑 `python manage.py eval_rag`（`_eval/rag_queries.jsonl`：8 命中 + 4 拒答，输出 TP/FP/FN/TN 与错例，`--strict` 有误判非零退出）；后端 `python manage.py test blog.tests -v 2` 共 130 项（含 `test_web_search.py` 18 项与 `test_seo.py` 8 项；外部依赖全部 mock，断网可跑），CI 见根目录 `.github/workflows/ci.yml`。
+- **检索评测与自动化测试**：调阈值前先跑 `python manage.py eval_rag`（`_eval/rag_queries.jsonl`：8 命中 + 4 拒答，输出 TP/FP/FN/TN 与错例，`--strict` 有误判非零退出）；后端 `python manage.py test blog.tests -v 2` 共 197 项（含 `test_web_search.py` 18 项、`test_seo.py` 8 项、`test_docx_import.py` 21 项、`test_docx_math.py` 14 项、`test_index_jobs.py` 16 项与 `test_ai_segment.py` 17 项；外部依赖全部 mock，断网可跑），CI 见根目录 `.github/workflows/ci.yml`。
 
 ### 5.7 SEO（动态 meta / sitemap / robots / 分享预渲染）
 
@@ -314,7 +317,7 @@ SPA 的原始 HTML 只有全站 title / description，不执行 JS 的爬虫抓�
   license_key: 'gpl',
   base_url: '/tinymce',
   suffix: '.min',
-  plugins: 'lists link code table image preview',
+  plugins: 'lists link code table image preview fullscreen',
   skin: 'oxide'
   // 组件上另有 tinymce-script-src="/tinymce/tinymce.min.js"
 }
@@ -322,8 +325,12 @@ SPA 的原始 HTML 只有全站 title / description，不执行 JS 的爬虫抓�
 
 说明与约束：
 
-- 初始化配置另含 `promotion: false`、`branding: false`、`menubar: false`、`height: 340`（文章编辑页 480、关于页 320），以及工具栏项（撤销/重做、段落、加粗/斜体/下划线、有序/无序列表、链接、图片、表格、源码、预览）。
+- 初始化配置另含 `promotion: false`、`branding: false`、`menubar: false`、`height: 340`（文章编辑页 480、关于页 320），以及工具栏项（撤销/重做、段落、字号、加粗/斜体/下划线、颜色、有序/无序列表、链接、图片、表格、整理段落、导入 Word、AI 排版、源码、预览、全屏）。
 - 正文根块固定为 `<p>` 且 `<div>` 被列为非法元素（`forced_root_block: 'p'`、`invalid_elements: 'div'`）：载入旧草稿前（`normalizeEditorHtml`）与粘贴预处理（`preparePastedHtml`）会将多层 `div` 包裹拆平为段落，并把 `div` 上的颜色 / 字号 / 对齐 / 背景等展示样式下传给子块或转换后的 `<p>`，既不丢样式也避免状态栏路径出现一长串 `div > div > ...`；段内用多个 `<br>` 换行的多行内容会被拆成独立 `<p>`（不再整块同属一个段落，设置标题只影响当前行）；粘贴只剥离 Word 特征（`mso-*`、字体、命名颜色），保留作者设置的 hex / rgb 颜色与 px 字号。
+- **规则分段与粘贴清洗**（`html-clean.ts`，粘贴预处理 / 旧草稿载入 / 工具栏「整理段落」共用）：拆平多层 `div` 并下传展示样式 → 段内多个 `<br>` 拆为独立 `<p>` → Word 标题识别（`MsoTitle` → `h1`，`MsoHeadingN` / `mso-outline-level` → `h2` / `h3` / `h4`）→（仅粘贴 / 整理段落启用）保守多级编号标题识别（`1.1` / `1.1.1` 开头 + 整段加粗 + ≤60 字 + 无句末标点，跳过代码特征段落；已有标题时编号标题下沉一级）→ Word / 纯文本列表识别（`MsoListParagraph`、`•` / `-` / `1.` 等连续段落转真实 `ul` / `ol`，剥离段首标记；多级数字编号不当作列表项）→ 列表结构整理（重复标记剥离 / 空 `li` 清理 / 空壳 `li` 提升并顺延 `ol start` / 相邻同类列表合并）→ 温和样式清理（`mso-*`、字体、命名颜色）→ Word 剪贴板本地破图（`file:///` / `msohtmlclip`）替换为文字占位提示 → 空段清理；`pre` / `code` / 列表 / 表格内不参与拆分与推断。工具栏「整理段落」对当前正文一键执行同一套规则（可一步撤销）；旧草稿载入不启用编号标题推断，避免误改存量文章。
+- **剪贴板单图优先上传**：`paste` 事件捕获到图片文件且剪贴板 HTML 无可见文字（Word 单张图片复制）时，跳过含 `file:///` 的 HTML 粘贴，直接调用 `POST /api/blogs/upload/` 上传并插入正文（可一步撤销）。
+- **导入 Word（.docx）**：工具栏「导入 Word」选择本地 `.docx` → `POST /api/blogs/import-docx/`（后端 `docx_structure` 结构分析 + `docx_math` OMML 公式转 LaTeX + mammoth 解析，图片与 EMF / WMF 公式图片写入 `media/blogs/_drafts/`；Word 原生公式在编辑区显示 `$...$` / `$$...$$` 源码，阅读页由 KaTeX 渲染）→ 经 `preparePastedHtml` 清洗后替换正文（已有内容先确认替换，可一步撤销；跳过 / 超限等提示以 warning 通知展示）。不支持旧版 `.doc`。
+- **AI 排版**：工具栏「AI 排版」采集顶层可排版文本块（`p` / `h1`~`h6`，跳过含 `pre` / 列表 / 表格 / 引用的块与纯图块，块间以 `\n` 拼接）发送 `POST /api/ai/segment/` → 按返回的字符偏移用 `Range.extractContents` 拆分原块并换标签：保留行内样式 / 链接 / 图片，复制原块属性（去 `id`；转标题时剥离 `font-size` / `font-weight` / `font-style` / `line-height`）；整次排版包在 `editor.undoManager.transact` 中可一步撤销。失败（未配置大模型 / 接口错误 / 输出非法）原正文不变，提示并弹确认可降级为规则「整理段落」；正文超 8000 字仅提示不请求；粘贴后单个段落超 500 字延迟弹出轻提示询问是否 AI 排版（默认不自动调用，10 秒内不重复）。
 - 编辑器界面文案随发行包自带，切换语言需另行引入对应语言包。
 - 升级 TinyMCE 时，直接用新版本发行包替换 `public/tinymce/` 目录，并同步 `package.json` 中 `tinymce` 与 `@tinymce/tinymce-vue` 的版本。
 - `license_key: 'gpl'` 对应 GPL 授权，用于避免未注册域名的授权提示；如需商业授权，请替换为自有 Key。
@@ -363,6 +370,7 @@ SPA 的原始 HTML 只有全站 title / description，不执行 JS 的爬虫抓�
 
 - “写文章”弹窗：仅博主（`is_superuser`）可见首页写文章入口；TinyMCE 富文本编辑，标题（最多 80 字）、分类下拉（取自后端 `GET /categories/`）、正文必填，三项校验均通过后才可发布；支持 Esc 或点击遮罩关闭，提交过程中禁止关闭；提交时前端拦截非博主，后端再校权限。
 - slug 由后端根据标题生成（`make_slug`：非中文部分转为连字符，纯中文标题退化为 `post-<时间戳>`），与已有文章冲突时自动追加序号（`-2`、`-3`…）。
+- 编辑器工具栏提供「整理段落」（按粘贴规则一键整理当前正文）、「导入 Word」（.docx 图文与公式导入，图片自动上传草稿区）与「AI 排版」（调用博主自配大模型做语义分段与标题识别，按偏移拆分原段落保留样式，可一步撤销；失败可降级规则整理），详见第 6 节。
 - 摘要缺省时由后端从正文纯文本自动截取，发布日期缺省取当天；`POST /api/blogs/` 成功后立即出现在列表页与首页“最新文章”中。发布成功后后端在同一事务写入 `IndexJob` 索引任务，由后台 worker 自动同步该文章进 AI 知识库（前端不再调用 rag 接口），提示 1.5 秒后弹窗自动关闭。
 - 文章编辑页 `/blog/:slug/edit`：入口仅博主可见（游客由路由守卫拦截并弹登录窗，登录的非博主显示“无权限”提示）；从 `GET /blogs/<slug>/` 载入原始内容进 TinyMCE（Markdown 文章原样展示，保存时格式不变）；`PUT /blogs/<slug>/` 保存后详情页统一渲染（富文本经 `enhanceHtmlContent` 增强：shiki 高亮 + 复制按钮、KaTeX 公式、标题锚点，与 Markdown 文章渲染样式一致）；保存后后端按规则入队同步 AI 知识库（发布态 `index` / 下架 `delete`，由后台 worker 异步执行；前端不再调用 rag 接口）并返回详情页。
 
@@ -434,7 +442,9 @@ SPA 的原始 HTML 只有全站 title / description，不执行 JS 的爬虫抓�
 ## 9. 已知限制
 
 - 存量文章与旧版集合结构需由博主在「AI 设置 → 重建知识库」做一次全量收录 / 升级（嵌入模型已固定）；此后发布 / 编辑 / 下架 / 删除由后端 `IndexJob` 队列同步，需保持 `python manage.py run_index_worker` 常驻或配置定时 `--once` 任务。
-- 后端已配置自动化测试（`blog/tests/` 130 项，外部依赖全部 mock）与 CI（`.github/workflows/ci.yml`：后端测试 + 前端构建 / ESLint）；前端仍无单测，回归依赖构建与手工验证。
+- 后端已配置自动化测试（`blog/tests/` 197 项，外部依赖全部 mock）与 CI（`.github/workflows/ci.yml`：后端测试 + 前端构建 / ESLint）；前端仍无单测，回归依赖构建与手工验证。
+- 编辑器 Word 导入仅支持 `.docx`（旧版 `.doc` 需先另存为 `.docx`），复杂版式（分栏 / 文本框 / 艺术字 / SmartArt）无法 1:1 还原，标题 / 自动编号 / 代码块为基于 `styles.xml` / `numbering.xml` 与视觉信号的启发式识别（结构分析失败时降级为 mammoth 默认转换）；Word 原生公式（OMML）转为 LaTeX 文本导入（编辑区显示源码、阅读页 KaTeX 渲染，不支持的 OMML 结构跳过并提示；MathType / 公式编辑器 3.0 等 EMF / WMF 公式图片转 PNG 导入、不能还原为 LaTeX）；EMF / WMF 在 Windows 下由 Pillow GDI 转换，Linux 需本机安装 `libreoffice` / `soffice` 或 `inkscape`（未安装或转换失败时跳过并提示），SVG 图片跳过并提示；Word 图文直接 Ctrl+V 粘贴无法带入本地 `file:///` 图片（已替换为占位提示），图片需单独复制粘贴或改用「导入 Word」。
+- AI 排版单次上限 8000 字（超长仅提示），依赖博主在 AI 设置中配置的大模型，正文会发送到所配置的模型服务。
 - 生产部署需手工执行构建与 Nginx / ASGI 配置（详见根目录 README 的 FAQ Q8）；音乐上传仅做扩展名与大小校验，建议同时在 Nginx 层限制请求体大小。
 - SEO 为阶段 A（动态 meta / sitemap / robots / 分享预渲染页），未做 SSR/SSG；不执行 JS 的爬虫仅在 `/blog/<slug>` 由 Nginx 按 UA 重写到预渲染页；域名绝对地址需填 `VITE_SITE_URL` 与后端 `SITE_URL`。
 - 通道层默认单进程内存实现（memory），多 worker 部署需切换 redis 通道层（`CHANNEL_LAYER_BACKEND=redis`）。

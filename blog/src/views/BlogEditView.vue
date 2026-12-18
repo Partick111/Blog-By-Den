@@ -177,8 +177,11 @@ function backToPost() {
 <template>
   <div class="mx-auto w-full max-w-[860px] px-6 pt-24 pb-16">
     <!-- 加载中 / 加载失败 -->
-    <div v-if="loading" class="card px-6 py-3 text-sm text-secondary">加载中…</div>
-    <div v-else-if="loadError" class="card px-6 py-6 text-center text-sm text-secondary">
+    <div v-if="loading" class="card relative w-full px-6 py-3 text-sm text-secondary">加载中…</div>
+    <div
+      v-else-if="loadError"
+      class="card relative w-full px-6 py-6 text-center text-sm text-secondary"
+    >
       <p>{{ loadError }}</p>
       <button
         type="button"
@@ -190,7 +193,7 @@ function backToPost() {
     </div>
 
     <!-- 无权限（游客由路由守卫拦截；此处针对登录的非博主用户） -->
-    <div v-else-if="!auth.isSuperuser" class="card px-6 py-10 text-center">
+    <div v-else-if="!auth.isSuperuser" class="card relative w-full px-6 py-10 text-center">
       <p class="text-primary text-sm">无权限访问：仅博主（超级管理员）可编辑文章。</p>
       <button
         type="button"
@@ -201,8 +204,9 @@ function backToPost() {
       </button>
     </div>
 
-    <!-- 编辑表单 -->
-    <div v-else class="card bg-article !rounded-[24px] !p-6 md:!p-8">
+    <!-- 编辑表单：card 自带 absolute，须补 relative w-full 回归文档流并按容器居中；
+         大卡片关闭悬停缩放（见下方 scoped 样式），避免缩放导致上缘移动与滚动条抖动 -->
+    <div v-else class="edit-card card bg-article relative w-full !rounded-[24px] !p-6 md:!p-8">
       <header class="mb-6 flex items-start justify-between gap-4">
         <div>
           <h1 class="text-primary text-xl font-medium">编辑文章</h1>
@@ -335,3 +339,11 @@ function backToPost() {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 编辑卡片高度大且随内容变化，全局 .card 的 hover 缩放会让上缘上移、并撑出横向滚动条，
+   鼠标在边缘快速移出时容易反复触发上移/恢复；编辑场景禁用缩放保持版面稳定 */
+.edit-card:hover {
+  scale: 1;
+}
+</style>

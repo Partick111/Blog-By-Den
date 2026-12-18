@@ -7,6 +7,7 @@
  * - /ai/config/        GET 读配置（Key 打码）/ PUT 保存（登录即可，按用户隔离）
  * - /ai/config/test/   模型连通性测试（登录即可）
  * - /ai/summarize/     用用户自己的大模型为文章正文生成摘要（仅博主）
+ * - /ai/segment/       AI 智能排版：正文语义分段 + 标题识别，返回字符偏移（仅博主）
  * - /ai/rag/rebuild/   全量重建知识库（仅博主；无参，后端读取数据库全部已发布文章原文）
  * - /ai/rag/status/    知识库状态（仅博主）
  * - /ai/threads/       会话列表 / 详情 / 删除（历史记录；消息由 checkpointer 持久化）
@@ -94,6 +95,23 @@ export function summarizeArticle(content: string) {
     url: '/ai/summarize/',
     method: 'POST',
     data: { content },
+    timeout: 60000
+  })
+}
+
+/** AI 排版分段片段（start/end 为发送文本的字符偏移，0 基、左闭右开） */
+export interface SegmentSpan {
+  start: number
+  end: number
+  type: 'paragraph' | 'h2' | 'h3' | 'h4'
+}
+
+/** AI 智能排版：正文语义分段 + 标题识别（仅博主；返回切分偏移，前端拆 DOM 保留样式） */
+export function segmentArticle(text: string) {
+  return request<{ paragraphs: SegmentSpan[] }>({
+    url: '/ai/segment/',
+    method: 'POST',
+    data: { text },
     timeout: 60000
   })
 }

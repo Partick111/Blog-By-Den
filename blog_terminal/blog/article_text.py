@@ -136,6 +136,12 @@ class _SectionBuilder:
 
     def heading(self, level: int, text: str) -> None:
         text = _clean_inline(text)
+        # 过滤 setext 装饰线等无意义标题行（"====" / "----" 被 Markdown 误判为标题时）
+        text = " ".join(
+            part
+            for part in text.split("\n")
+            if part.strip() and not re.fullmatch(r"[=\-*#_~]{3,}", part.strip())
+        ).strip()
         if not text:
             return
         self._flush()
@@ -188,6 +194,33 @@ def _render_html_inline(node: Any) -> str:
         if child.tail:
             parts.append(child.tail)
     return "".join(parts)
+
+
+def _pre_text(el: Any) -> str:
+    """提取 <pre> 内文本：保留文本节点自带换行，<br> 转 \\n（text_content 会丢失 <br> 换行）"""
+    parts: list[str] = []
+
+    def walk(node: Any) -> None:
+        tag = _tag(node)
+        if tag in _SKIP_TAGS:
+            return
+        if tag == "br":
+            parts.append("\n")
+        else:
+            block = tag in _BLOCK_TAGS and tag not in ("pre",)
+            if block and parts and not parts[-1].endswith("\n"):
+                parts.append("\n")
+            if node.text:
+                parts.append(node.text)
+            for child in node:
+                walk(child)
+                if child.tail:
+                    parts.append(child.tail)
+            if block:
+                parts.append("\n")
+
+    walk(el)
+    return "".join(parts).replace("\r\n", "\n").replace("\r", "\n").strip("\n")
 
 
 def _pre_language(el: Any) -> str:
@@ -253,7 +286,7 @@ class _HtmlExtractor:
             self.builder.heading(int(tag[1]), _render_html_inline(el))
         elif tag == "pre":
             self.builder.add_block(
-                _format_code_block(el.text_content(), _pre_language(el))
+                _format_code_block(_pre_text(el), _pre_language(el))
             )
         elif tag == "table":
             self.builder.add_block(_table_text(el))
@@ -314,6 +347,43 @@ def _restore_math(text: str, formulas: dict[str, str]) -> str:
 
 def _md_parser() -> MarkdownIt:
     return MarkdownIt("commonmark", {"html": True, "typographer": False}).enable("table")
+
+
+# 纯文本笔记被标成 markdown 时，markdown-it 会把 "====" 当 setext 标题、把 "1. xxx"
+# 重排成列表项（编号错乱）。检测到无明显 Markdown 结构、但含中文编号标题行的文本时，
+# 按纯文本保留原行，交给 ai_rag.split_text 的隐式小节识别处理。
+_PLAIN_CHAPTER_LINE_RE = re.compile(r"^#{0,6}\s*[一二三四五六七八九十百零]+[、.．]\s*\S")
+_PLAIN_NUMBER_LINE_RE = re.compile(r"^#{0,6}\s*\d+(?:\.\d+)*[、.．]\s*\S")
+_MD_STRUCTURE_RE = re.compile(
+    # 注：不把 ATX 标题（^# ）当作纯文本证据——纯文本笔记里的代码注释也会顶格以 "#" 开头；
+    # 仅凭 # 标题的真 Markdown 文章走纯文本分支后，ai_rag 仍会识别 # 行作为章节标题。
+    r"^```|^~~~|`[^`\n]+`|\*\*[^*\n]+\*\*|!?\[[^\]]*\]\([^)]+\)|^>\s|^\|.*\|\s*$",
+    re.MULTILINE,
+)
+_DECOR_LINE_RE = re.compile(r"^[=\-*_~]{3,}$")
+
+
+def _looks_like_plaintext_markdown(content: str) -> bool:
+    """无明显 Markdown 结构、但含中文编号标题行的纯文本"""
+    text = content or ""
+    if _MD_STRUCTURE_RE.search(text):
+        return False
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    chapters = sum(1 for line in lines if _PLAIN_CHAPTER_LINE_RE.match(line.strip()))
+    numbers = sum(1 for line in lines if _PLAIN_NUMBER_LINE_RE.match(line.strip()))
+    return chapters >= 2 or (chapters >= 1 and numbers >= 3)
+
+
+def _plaintext_drafts(content: str) -> list[ChunkDraft]:
+    """纯文本 → 单个 section：保留行结构与缩进，仅去掉 ==== 等装饰分隔线"""
+    lines: list[str] = []
+    for raw in content.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw.rstrip()
+        if _DECOR_LINE_RE.match(line.strip()):
+            continue
+        lines.append(line)
+    text = "\n".join(lines).strip()
+    return [ChunkDraft(text=text)] if text else []
 
 
 def _strip_html_inline(raw: str) -> str:
@@ -461,6 +531,8 @@ class _MarkdownExtractor:
     def extract(self, content: str) -> list[ChunkDraft]:
         if not (content or "").strip():
             return []
+        if _looks_like_plaintext_markdown(content):
+            return _plaintext_drafts(content)
         masked, formulas = _protect_math(content)
         tokens = _md_parser().parse(masked)
         i = 0
