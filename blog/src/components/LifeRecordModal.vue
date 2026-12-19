@@ -5,6 +5,8 @@
  * 由生活记录页 LifeView 的「添加动态」/ 每条记录的编辑按钮打开（仅博主可见入口）；
  * 字段：日期（默认今天）/ 标题（必填）/ 心情 emoji（可选）/ 正文（必填）/ 配图（可选，多选上传到服务端媒体库，
  * 预览用缩略图、点击查看原图大图；写入记录仍只保存原图 URL）。
+ * 配图生命周期：上传即落盘，移除本次上传未保存的图 / 取消关闭弹窗时调用清理接口即时回收；
+ * 已有配图在保存 / 删除记录时由后端清理不再被引用的文件（含缩略图）。
  * record 为空时新增，否则编辑现有记录；提交写入后端接口（仅博主），成功后关闭并 emit('saved')。
  * 交互与视觉：对齐 ShareLinkModal（Esc / 遮罩关闭、玻璃质感弹窗）。
  */
@@ -12,7 +14,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ImagePlus, Loader2, NotebookPen, X } from 'lucide-vue-next'
 import ImageLightbox from '@/components/ImageLightbox.vue'
 import { useLifeRecordsStore, type LifeRecord } from '@/stores/life-records'
-import { uploadLifeImage } from '@/api/content'
+import { cleanupLifeImages, uploadLifeImage } from '@/api/content'
 
 const visible = defineModel<boolean>('open', { default: false })
 /** 编辑目标：null 表示新增 */
@@ -43,6 +45,24 @@ const saving = ref(false)
 /* ---- 配图上传（仅博主，权限由后端校验） ---- */
 const fileInput = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
+/** 本次弹窗打开期间上传成功、尚未保存的配图 URL（移除 / 关闭时即时清理，避免孤儿文件） */
+const sessionUploads = new Set<string>()
+
+/** 清理本次会话中未保存的上传（服务端会再次确认无记录引用；失败静默忽略） */
+function flushSessionUploads() {
+  if (!sessionUploads.size) return
+  const urls = [...sessionUploads]
+  sessionUploads.clear()
+  void cleanupLifeImages(urls)
+}
+
+/** 移除配图：本次上传未保存的立即回收文件；已有配图在保存时由后端清理 */
+function removeImage(index: number) {
+  const [removed] = images.value.splice(index, 1)
+  if (removed && sessionUploads.delete(removed.url)) {
+    void cleanupLifeImages([removed.url])
+  }
+}
 
 function pickImages() {
   if (uploading.value) return
@@ -58,7 +78,9 @@ async function onImagesPicked(e: Event) {
   error.value = ''
   try {
     for (const file of files) {
-      images.value.push(await uploadLifeImage(file))
+      const uploaded = await uploadLifeImage(file)
+      images.value.push(uploaded)
+      sessionUploads.add(uploaded.url)
     }
   } catch (err) {
     error.value = err instanceof Error ? err.message : '图片上传失败，请稍后重试'
@@ -115,6 +137,8 @@ async function submit() {
   } finally {
     saving.value = false
   }
+  // 保存成功后这些上传已被记录引用，不再作为「未保存上传」清理
+  sessionUploads.clear()
   visible.value = false
   emit('saved')
 }
@@ -123,10 +147,13 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && visible.value) close()
 }
 
-/** 每次打开时重置表单：编辑模式回填记录，新增模式留空 */
+/** 每次打开时重置表单：编辑模式回填记录，新增模式留空；关闭时回收未保存的上传 */
 watch(visible, v => {
   preview.value = null
-  if (!v) return
+  if (!v) {
+    flushSessionUploads()
+    return
+  }
   error.value = ''
   const record = props.record
   if (record) {
@@ -148,7 +175,10 @@ watch(visible, v => {
 })
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  flushSessionUploads()
+})
 </script>
 
 <template>
@@ -250,7 +280,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </div>
             <div>
               <span class="text-secondary mb-1 block text-xs">配图（可选，可多选上传）</span>
-              <!-- 已选配图：缩略图预览（点击查看原图大图），悬停可移除（仅从记录中移除，不影响已上传文件） -->
+              <!-- 已选配图：缩略图预览（点击查看原图大图），悬停可移除（未保存的上传立即清理，已有配图保存后由后端清理） -->
               <div v-if="images.length" class="mb-2 grid grid-cols-4 gap-2">
                 <div v-for="(img, i) in images" :key="`${img.url}-${i}`" class="group relative">
                   <img
@@ -266,7 +296,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                     class="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100"
                     title="移除这张图"
                     aria-label="移除配图"
-                    @click="images.splice(i, 1)"
+                    @click="removeImage(i)"
                   >
                     <X :size="10" />
                   </button>

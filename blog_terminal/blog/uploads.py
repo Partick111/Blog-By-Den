@@ -12,13 +12,20 @@
 - life/   生活记录配图（URL 写入 LifeRecord.images；thumbs/ 存 Pillow 缩略图）
 - blogs/  编辑器插图（文章正文 / 关于页 TinyMCE；URL 内嵌在 HTML 中，不生成缩略图）
 
+生活记录配图生命周期（含缩略图）：
+- 编辑记录移除配图 / 删除记录时由 purge_unused_life_images 清理不再被任何记录引用的文件；
+- 弹窗内移除刚上传的图 / 取消未保存时由 POST /api/life/cleanup/ 即时回收；
+- 浏览器异常关闭等遗留的孤儿文件用 cleanup_orphan_life_images 管理命令兜底清扫。
+
 注意：已上传图片的 URL 已存入数据库（生活记录 images / 文章 content / 首页封面），
 改目录名会造成存量链接 404，需配套数据迁移，通常不值得。
 """
 from __future__ import annotations
 
+import logging
 import os
 import uuid
+from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import quote, unquote
 
@@ -29,10 +36,13 @@ from rest_framework.views import APIView
 
 from .art import IMAGE_EXTS, IMAGE_EXTS_TEXT
 from .assets import DRAFT_DIR
+from .models import LifeRecord
 from .music import _safe_upload_name, _unique_name
 from .permissions import require_superuser
-from .thumbnails import ensure_thumbnail
+from .thumbnails import THUMB_DIR, ensure_thumbnail, thumb_name
 from .thumbnails import thumb_url as media_thumb_url
+
+logger = logging.getLogger(__name__)
 
 
 def image_dir_root(dir_name: str) -> Path:
@@ -47,6 +57,27 @@ def life_root() -> Path:
     return image_dir_root(settings.LIFE_DIR)
 
 
+def _valid_life_name(name: str) -> bool:
+    """生活记录配图文件名是否合法：平铺（无路径分隔符）且扩展名在白名单内。"""
+    return (
+        bool(name)
+        and "/" not in name
+        and "\\" not in name
+        and os.path.splitext(name)[1].lower() in IMAGE_EXTS
+    )
+
+
+def life_image_name(url: str) -> str:
+    """生活记录配图 URL → 文件名（仅 media/<LIFE_DIR>/ 下的合法平铺图片，否则返回空串）。"""
+    if not isinstance(url, str):
+        return ""
+    prefix = f"{settings.MEDIA_URL.rstrip('/')}/{settings.LIFE_DIR}/"
+    if not url.startswith(prefix):
+        return ""
+    name = unquote(url[len(prefix):])
+    return name if _valid_life_name(name) else ""
+
+
 def life_image_thumb(url: str) -> str:
     """由生活记录配图 URL 取缩略图地址（仅处理 media/<LIFE_DIR>/ 下的原图）。
 
@@ -54,18 +85,73 @@ def life_image_thumb(url: str) -> str:
     - 内置静态图（/images/...）或其他地址返回空串，由前端回退原图；
     - GIF / 文件不存在 / 生成失败同样返回空串。
     """
-    if not isinstance(url, str):
-        return ""
-    prefix = f"{settings.MEDIA_URL.rstrip('/')}/{settings.LIFE_DIR}/"
-    if not url.startswith(prefix):
-        return ""
-    name = unquote(url[len(prefix):])
-    ext = os.path.splitext(name)[1].lower()
-    if not name or name != os.path.basename(name) or ext not in IMAGE_EXTS:
+    name = life_image_name(url)
+    if not name:
         return ""
     if not ensure_thumbnail(life_root(), name):
         return ""
     return media_thumb_url(settings.LIFE_DIR, name)
+
+
+def referenced_life_image_names() -> set[str]:
+    """全部生活记录当前引用的本站配图文件名集合（已解码，兼容 URL 编码差异）。"""
+    names: set[str] = set()
+    for images in LifeRecord.objects.values_list("images", flat=True):
+        if not isinstance(images, list):
+            continue
+        for url in images:
+            name = life_image_name(url)
+            if name:
+                names.add(name)
+    return names
+
+
+def _unlink_quietly(path: Path) -> bool:
+    """删除单个文件：实际删除返回 True；不存在 / 失败返回 False（失败仅记录警告，不抛出）。"""
+    try:
+        path.unlink()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        logger.warning("生活记录配图文件删除失败：%s", path, exc_info=True)
+        return False
+
+
+def delete_life_image(name: str, keep: Iterable[str] = frozenset()) -> bool:
+    """删除 media/<LIFE_DIR>/ 下的一张原图及对应缩略图（不存在的文件忽略）。
+
+    - 只接受合法平铺文件名（防路径穿越）；
+    - keep 为仍需保留引用的文件名集合：若其中还有原图映射到同一缩略图
+      （如 a.png 与 a.jpg 共用 thumbs/a.jpg），则保留缩略图，只删原图；
+    - 返回是否实际删除了文件（原图 / 缩略图至少其一；两者本就不存在时为 False）。
+    """
+    if not _valid_life_name(name):
+        return False
+    root = life_root()
+    removed = _unlink_quietly(root / name)
+    thumb = thumb_name(name)
+    if not any(thumb_name(other) == thumb for other in keep):
+        removed = _unlink_quietly(root / THUMB_DIR / thumb) or removed
+    return removed
+
+
+def purge_unused_life_images(urls: Iterable[str]) -> list[str]:
+    """删除候选配图中已不被任何生活记录引用的文件（原图 + 缩略图），返回被删文件名。
+
+    用于：编辑 / 删除记录后清理被移除的配图；弹窗取消 / 移除时即时回收未保存的上传。
+    安全边界：仅处理 media/<LIFE_DIR>/ 下的合法图片；任意记录仍引用的文件一律保留；
+    重复调用幂等；IO 失败仅记录警告，不影响主请求。
+    """
+    candidates = {life_image_name(url) for url in urls} - {""}
+    if not candidates:
+        return []
+    in_use = referenced_life_image_names()
+    removed: list[str] = []
+    for name in sorted(candidates - in_use):
+        if delete_life_image(name, keep=in_use):
+            removed.append(name)
+    return removed
 
 
 class ImageUploadView(APIView):
@@ -132,6 +218,27 @@ class LifeImageUploadView(ImageUploadView):
     dir_setting = "LIFE_DIR"
     max_mb_setting = "LIFE_UPLOAD_MAX_MB"
     with_thumb = True
+
+
+class LifeImageCleanupView(APIView):
+    """POST /api/life/cleanup/ — 清理未被任何记录引用的生活记录配图（仅博主）。
+
+    请求体：{images: [url, ...]}。用于弹窗内移除刚上传的图 / 取消未保存时即时回收，
+    以及保存 / 删除记录后的兜底清理：只删不在任何 LifeRecord.images 中的
+    media/<LIFE_DIR>/ 文件（含缩略图），其余地址忽略，重复调用幂等。
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        denied = require_superuser(request)
+        if denied:
+            return denied
+        payload = request.data if isinstance(request.data, dict) else {}
+        images = payload.get("images")
+        if not isinstance(images, list):
+            return Response({"detail": "images 需为数组"}, status=400)
+        return Response({"ok": True, "deleted": purge_unused_life_images(images)})
 
 
 class BlogImageUploadView(ImageUploadView):

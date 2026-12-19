@@ -15,7 +15,7 @@ from .content import (
 )
 from .music import MusicDeleteView, MusicListView, MusicUploadView
 from .art import ArtCoverView, ArtDeleteView, ArtListView, ArtUploadView
-from .uploads import BlogImageUploadView, LifeImageUploadView
+from .uploads import BlogImageUploadView, LifeImageCleanupView, LifeImageUploadView
 from .docx_import import BlogDocxImportView
 
 urlpatterns = [
@@ -63,6 +63,7 @@ urlpatterns = [
     path("projects/<int:pk>/", ProjectDetailView.as_view(), name="project-detail"),
     path("life/", LifeRecordListView.as_view(), name="life-list"),
     path("life/upload/", LifeImageUploadView.as_view(), name="life-upload"),
+    path("life/cleanup/", LifeImageCleanupView.as_view(), name="life-image-cleanup"),
     path("life/<int:pk>/", LifeRecordDetailView.as_view(), name="life-detail"),
     path("share/", ShareLinkListView.as_view(), name="share-list"),
     path("share/<int:pk>/", ShareLinkDetailView.as_view(), name="share-detail"),

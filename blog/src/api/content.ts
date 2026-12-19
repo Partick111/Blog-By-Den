@@ -111,6 +111,24 @@ export async function uploadLifeImage(file: File): Promise<LifeUploadedImage> {
   throw new Error(data?.detail ?? `HTTP ${res.status}`)
 }
 
+/**
+ * 清理未被任何记录引用的生活记录配图（原图 + 缩略图，仅博主）。
+ * 用于弹窗内移除刚上传的图 / 取消未保存时即时回收；服务端只删不被任何记录引用的
+ * media/life/ 文件（重复调用幂等），请求失败静默忽略，残留由 cleanup_orphan_life_images 兜底。
+ */
+export async function cleanupLifeImages(images: string[]): Promise<void> {
+  if (!images.length) return
+  try {
+    await request<{ ok: boolean; deleted: string[] }>({
+      url: '/life/cleanup/',
+      method: 'POST',
+      data: { images }
+    })
+  } catch {
+    // 静默忽略：不打断弹窗关闭 / 移除交互
+  }
+}
+
 /* -------------------- 分享链接 -------------------- */
 
 /** 分享链接列表 */

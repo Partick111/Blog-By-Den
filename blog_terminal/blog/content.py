@@ -24,6 +24,7 @@ from .serializers import (
     ShareLinkSerializer,
 )
 from .permissions import require_superuser
+from .uploads import purge_unused_life_images
 
 # 文章分类固定三类：列表页分块归属（categories[0]）与发布弹窗下拉共用
 CATEGORIES = [
@@ -150,9 +151,12 @@ class LifeRecordDetailView(APIView):
         record = self._find(pk)
         if record is None:
             return Response({"detail": "记录不存在或已被删除"}, status=status.HTTP_404_NOT_FOUND)
+        old_images = record.images if isinstance(record.images, list) else []
         serializer = LifeRecordSerializer(record, data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        # 保存后清理被移除且不再被任何记录引用的配图文件（含缩略图）
+        purge_unused_life_images(old_images)
         return Response(serializer.data)
 
     def delete(self, request, pk):
@@ -162,7 +166,10 @@ class LifeRecordDetailView(APIView):
         record = self._find(pk)
         if record is None:
             return Response({"detail": "记录不存在或已被删除"}, status=status.HTTP_404_NOT_FOUND)
+        old_images = record.images if isinstance(record.images, list) else []
         record.delete()
+        # 记录删除后清理其不再被其他记录引用的配图文件（含缩略图）
+        purge_unused_life_images(old_images)
         return Response({"ok": True, "id": pk})
 
 
