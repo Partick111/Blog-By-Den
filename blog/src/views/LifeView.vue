@@ -111,10 +111,10 @@ onMounted(() => void store.load())
           {{ item.date }}
         </div>
 
-        <!-- 节点列 -->
-        <div class="relative w-4 shrink-0">
+        <!-- 节点列：flex 居中代替 left-1/2 + translate（Tailwind v4 translate 属性旧内核不支持） -->
+        <div class="relative flex w-4 shrink-0 justify-center">
           <span
-            class="bg-brand absolute top-1.5 left-1/2 h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2"
+            class="bg-brand mt-1.5 h-3.5 w-3.5 shrink-0 rounded-full border-2"
             style="border-color: var(--color-border)"
             aria-hidden="true"
           />

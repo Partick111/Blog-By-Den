@@ -22,10 +22,11 @@ const navItems = [
 ]
 
 /**
- * 形态切换（对齐蓝本 nav-card.tsx）：首页 -> full 左侧竖排导航卡；其他页 -> icons 左上角横向胶囊；移动端强制 icons
+ * 形态切换（对齐蓝本 nav-card.tsx）：仅桌面散点布局的首页显示左侧竖排导航卡（full）；
+ * 其余场景（手机竖屏 / 横屏、平板、窄桌面窗口、非首页）统一左上角横向图标胶囊（icons）
  */
 const form = computed<'full' | 'icons'>(() =>
-  sizeStore.maxSM ? 'icons' : route.path === '/' ? 'full' : 'icons'
+  route.path === '/' && sizeStore.dashboardLayout ? 'full' : 'icons'
 )
 
 const activeIndex = computed(() => {
@@ -53,7 +54,11 @@ const hoverStyle = computed(() => {
   return {}
 })
 
-/** 定位：full 在 hi 卡左侧（蓝本坐标）；icons 左上角 24,16（maxSM 用 Tailwind 居中类） */
+/**
+ * 定位：full 在 hi 卡左侧（蓝本坐标）；icons 桌面左上角 24,16；
+ * 紧凑布局（!dashboardLayout）固定左上角 top-3 left-3 —— 不使用 left-1/2 + translate 居中
+ * （Tailwind v4 的 -translate-x-1/2 用独立 translate 属性，旧版手机内核不支持会导致胶囊偏右裁切）
+ */
 const position = computed(() => {
   const ns = cs.value.navCard
   if (form.value === 'full') {
@@ -100,8 +105,10 @@ onMounted(() => {
 <template>
   <div
     class="fixed z-30"
-    :class="sizeStore.maxSM ? 'top-16 left-1/2 -translate-x-1/2' : ''"
-    :style="sizeStore.maxSM ? undefined : { left: `${position.x}px`, top: `${position.y}px` }"
+    :class="sizeStore.dashboardLayout ? '' : 'top-3 left-3'"
+    :style="
+      sizeStore.dashboardLayout ? { left: `${position.x}px`, top: `${position.y}px` } : undefined
+    "
   >
     <!-- full：首页最左侧竖排导航卡（头像+站点名+(开发中)+General+5 导航项+悬停白罩） -->
     <div
@@ -172,7 +179,9 @@ onMounted(() => {
       v-else
       class="card enter-card flex w-max items-center gap-1 rounded-full !p-1.5"
       :style="{ animationDelay: entranceDelay }"
-      :class="sizeStore.maxSM ? 'max-w-[calc(100vw-2rem)] overflow-x-auto' : ''"
+      :class="
+        sizeStore.dashboardLayout ? '' : 'max-w-[calc(100vw-5rem)] overflow-x-auto scrollbar-none'
+      "
     >
       <!-- 头像：返回首页 -->
       <RouterLink

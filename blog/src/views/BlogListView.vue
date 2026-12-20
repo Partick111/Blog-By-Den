@@ -80,7 +80,7 @@ const aiItems = computed(() => itemsOfCategory('ai'))
       class="group relative w-full max-w-[840px] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_16px_40px_-12px_rgba(0,0,0,0.28)]"
     >
       <Search
-        class="text-secondary pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2"
+        class="text-secondary pointer-events-none absolute inset-y-0 left-3 z-10 my-auto"
         :size="16"
       />
       <input
@@ -92,7 +92,7 @@ const aiItems = computed(() => itemsOfCategory('ai'))
       />
       <button
         type="button"
-        class="btn-rounded absolute top-1/2 right-2 -translate-y-1/2 bg-[#0e2433] px-4 py-1.5 text-sm font-medium text-white shadow-sm transition-all hover:scale-105 hover:bg-[#1a3a4f]"
+        class="btn-rounded absolute inset-y-0 right-2 my-auto bg-[#0e2433] px-4 py-1.5 text-sm font-medium text-white shadow-sm transition-all hover:scale-105 hover:bg-[#1a3a4f]"
         @click="doSearch"
       >
         搜索

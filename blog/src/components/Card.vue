@@ -25,11 +25,11 @@ const props = withDefaults(
   }
 )
 
-const { maxSM } = useSize()
+const sizeStore = useSize()
 
 const style = computed(() => {
   const base: Record<string, string> = {}
-  if (!maxSM) {
+  if (sizeStore.dashboardLayout) {
     // 定位职责由 HomeDraggableLayer 承担，本组件仅在未由父层固定大小时显式提供尺寸
     if (props.width !== undefined) base.width = `${props.width}px`
     if (props.height !== undefined) base.height = `${props.height}px`
@@ -41,7 +41,11 @@ const style = computed(() => {
 })
 
 const classes = computed(() =>
-  cn('card enter-card', !maxSM && 'relative', maxSM && 'static relative w-full', props.className)
+  cn(
+    'card enter-card',
+    sizeStore.dashboardLayout ? 'relative' : 'static relative w-full',
+    props.className
+  )
 )
 void CARD_SPACING
 </script>

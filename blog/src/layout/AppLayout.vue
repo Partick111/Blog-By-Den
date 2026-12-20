@@ -12,14 +12,14 @@ import { useReadArticlesStore } from '@/stores/read-articles'
 import { useThemeStore } from '@/stores/theme'
 
 const center = useCenter()
-const { initSize, maxSM } = useSize()
+const sizeStore = useSize()
 const config = useConfigStore()
 const read = useReadArticlesStore()
 const theme = useThemeStore()
 
 onMounted(() => {
   center.initCenter()
-  initSize()
+  sizeStore.initSize()
   read.load()
 })
 </script>
@@ -43,5 +43,9 @@ onMounted(() => {
   <!-- 音乐歌单入口：左下角悬浮按钮，点击弹出歌单（音频文件放 public/music/） -->
   <MusicButton />
 
-  <ScrollTopButton v-if="maxSM" class="fixed right-6 bottom-8 z-50 shadow-md bg-brand/20" />
+  <!-- 回到顶部：仅手机竖屏显示。位于右下角上方（bottom-20），避开首页 AI 入口与详情页目录按钮（bottom-4） -->
+  <ScrollTopButton
+    v-if="sizeStore.maxSM"
+    class="fixed right-4 bottom-20 z-40 bg-brand/20 shadow-md"
+  />
 </template>

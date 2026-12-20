@@ -31,7 +31,12 @@ usePageMeta({
 })
 
 const center = useCenter()
-const { maxSM } = useSize()
+const sizeStore = useSize()
+// 布局切换（模板根 div 的 :class）：仅桌面散点布局（宽≥1024 且高≥520 且鼠标指针）用绝对坐标；
+// 手机竖屏 / 横屏、平板、窄桌面窗口统一纵向卡片流（max-w-520 居中）。
+// 注意：这段说明不能写成 <template> 根级注释——根级注释会让组件渲染为 Fragment 根，
+// 使 App.vue 的 <Transition mode="out-in"> 离场钩子挂在 Fragment 上而不触发 afterLeave，
+// 路由切换后 RouterView 永久空白（dev 编译保留注释，构建会剥离，问题只在开发时暴露）。
 const config = useConfigStore()
 const artStore = useArtStore()
 const cs = computed(() => config.cardStyles)
@@ -75,9 +80,9 @@ function openArt() {
 <template>
   <div
     :class="
-      maxSM
-        ? 'flex flex-col items-center gap-6 px-4 pt-24 pb-24'
-        : 'relative h-screen w-full overflow-hidden'
+      sizeStore.dashboardLayout
+        ? 'relative h-screen w-full overflow-hidden'
+        : 'mx-auto flex w-full max-w-[520px] flex-col items-center gap-5 px-4 pt-20 pb-28'
     "
   >
     <!-- 顶部美术图卡片（hat 默认禁用，由 BlurredBubblesBackground 提供顶部氛围） -->

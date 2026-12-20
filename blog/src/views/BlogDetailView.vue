@@ -10,8 +10,10 @@ import { useConfigStore } from '@/stores/config'
 import { useAuthStore } from '@/stores/auth'
 import { useSize } from '@/composables/useSize'
 import { absoluteSiteUrl, usePageMeta, type PageMeta } from '@/composables/usePageMeta'
-import { Eye, Heart, SquarePen, Trash2, X } from 'lucide-vue-next'
+import { Eye, Heart, List, SquarePen, Trash2, X } from 'lucide-vue-next'
 import BlogSidebar from '@/components/BlogSidebar.vue'
+import BlogToc from '@/components/BlogToc.vue'
+import LikeButton from '@/components/LikeButton.vue'
 import type { BlogPost } from '@/types/blog'
 
 const route = useRoute()
@@ -19,7 +21,7 @@ const router = useRouter()
 const read = useReadArticlesStore()
 const config = useConfigStore()
 const auth = useAuthStore()
-const { maxSM } = useSize()
+const sizeStore = useSize()
 
 const slug = computed(() => String(route.params.slug || ''))
 const post = ref<BlogPost | null>(null)
@@ -37,9 +39,13 @@ const deleteError = ref('')
 
 /* 正文图片点击放大（lightbox）：存原图 src，空串表示关闭 */
 const previewImage = ref('')
+/* 紧凑布局（手机横竖屏 / 平板 / 窄桌面窗口）底部目录抽屉显隐 */
+const tocOpen = ref(false)
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && previewImage.value) previewImage.value = ''
+  if (e.key !== 'Escape') return
+  if (previewImage.value) previewImage.value = ''
+  else if (tocOpen.value) tocOpen.value = false
 }
 
 onMounted(async () => {
@@ -177,7 +183,9 @@ function onImageError(e: Event) {
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-[1140px] items-start justify-center gap-6 px-6 pt-24 pb-16">
+  <div
+    class="mx-auto flex w-full max-w-[1140px] items-start justify-center gap-6 px-6 pt-24 pb-16 max-sm:px-4 max-sm:pt-20 max-sm:pb-24"
+  >
     <!-- 加载中 / 错误 -->
     <div v-if="loading" class="card px-6 py-3 text-sm text-secondary">加载中…</div>
     <div v-else-if="error" class="card px-6 py-3 text-sm text-secondary">
@@ -280,9 +288,9 @@ function onImageError(e: Event) {
       </div>
     </article>
 
-    <!-- 侧栏（桌面端） -->
+    <!-- 侧栏（仅桌面散点布局显示；紧凑布局改用右下角目录抽屉） -->
     <BlogSidebar
-      v-if="post && !maxSM"
+      v-if="post && sizeStore.dashboardLayout"
       :cover="cover || undefined"
       :summary="summary || undefined"
       :toc="post.toc"
@@ -290,13 +298,54 @@ function onImageError(e: Event) {
       @like-change="onLikeChange"
     />
 
-    <!-- 移动端 TOC / 点赞 -->
-    <div
-      v-if="post && maxSM"
-      class="card fixed right-4 bottom-6 z-40 flex items-center gap-2 !rounded-full !p-2"
+    <!-- 紧凑布局（手机竖屏 / 横屏、平板、窄桌面窗口）：右下角悬浮目录按钮，点击弹出底部目录抽屉 -->
+    <button
+      v-if="post && !sizeStore.dashboardLayout && post.toc.length"
+      type="button"
+      class="card fixed right-4 bottom-4 z-40 flex h-12 items-center gap-1.5 !rounded-full !px-4 text-sm"
+      :aria-expanded="tocOpen"
+      aria-label="打开文章目录"
+      @click="tocOpen = true"
     >
-      <a v-if="post.toc.length" href="#" @click.prevent="" title="目录" class="text-sm"> 目录 </a>
-    </div>
+      <List :size="16" />
+      目录
+    </button>
+
+    <!-- 目录底部抽屉：复用 BlogToc（锚点跳转 + 当前章节高亮）；点击条目 / 遮罩 / 关闭按钮收起 -->
+    <Teleport to="body">
+      <Transition name="toc-sheet">
+        <div
+          v-if="tocOpen && post"
+          class="fixed inset-0 z-[65] flex items-end justify-center bg-black/35 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="文章目录"
+          @click.self="tocOpen = false"
+        >
+          <div
+            class="bg-card w-full max-w-[560px] rounded-t-[28px] border-x border-t px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] shadow-2xl"
+          >
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <h2 class="text-sm font-medium">目录</h2>
+              <div class="relative z-10 flex items-center gap-1">
+                <LikeButton :slug="slug" :delay="0" @change="onLikeChange" />
+                <button
+                  type="button"
+                  class="text-secondary flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:text-brand"
+                  aria-label="关闭目录"
+                  @click="tocOpen = false"
+                >
+                  <X :size="18" />
+                </button>
+              </div>
+            </div>
+            <div class="nice-scrollbar max-h-[60vh] overflow-y-auto">
+              <BlogToc :toc="post.toc" @select="tocOpen = false" />
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
 
     <!-- 正文图片全屏预览（点击任意处 / Esc / 关闭按钮退出） -->
     <Teleport to="body">
@@ -344,5 +393,23 @@ function onImageError(e: Event) {
 .img-preview-enter-from,
 .img-preview-leave-to {
   opacity: 0;
+}
+
+/* 移动端目录抽屉：遮罩淡入 + 面板底部上滑（用原生 transform，兼容旧版手机内核） */
+.toc-sheet-enter-active,
+.toc-sheet-leave-active {
+  transition: opacity 0.22s ease;
+}
+.toc-sheet-enter-active > div,
+.toc-sheet-leave-active > div {
+  transition: transform 0.26s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.toc-sheet-enter-from,
+.toc-sheet-leave-to {
+  opacity: 0;
+}
+.toc-sheet-enter-from > div,
+.toc-sheet-leave-to > div {
+  transform: translateY(100%);
 }
 </style>

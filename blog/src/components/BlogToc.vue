@@ -4,6 +4,9 @@ import type { TocItem } from '@/types/blog'
 
 const props = defineProps<{ toc: TocItem[] }>()
 
+/** 点击某条目录：移动端抽屉据此收起（桌面侧栏无监听时无影响） */
+const emit = defineEmits<{ select: [item: TocItem] }>()
+
 const activeIds = ref<Set<string>>(new Set())
 const minActiveId = ref<string | null>(null)
 
@@ -64,6 +67,7 @@ onBeforeUnmount(() => {
         class="relative block transition-colors"
         :class="item.id === minActiveId ? 'text-brand' : 'hover:text-brand'"
         :style="{ paddingLeft: (item.level - 1) * 8 + 12 + 'px' }"
+        @click="emit('select', item)"
       >
         {{ item.text }}
       </a>

@@ -21,11 +21,11 @@ const props = withDefaults(
   }
 )
 
-const { maxSM } = useSize()
+const sizeStore = useSize()
 
 const style = computed(() => {
   const base: Record<string, string> = {}
-  if (!maxSM) {
+  if (sizeStore.dashboardLayout) {
     base.left = `${props.x}px`
     base.top = `${props.y}px`
     if (props.width !== undefined) base.width = `${props.width}px`
@@ -35,7 +35,9 @@ const style = computed(() => {
   return base
 })
 
-const wrapperClass = computed(() => (!maxSM ? 'absolute enter-card' : 'static max-sm:static'))
+const wrapperClass = computed(() =>
+  sizeStore.dashboardLayout ? 'absolute enter-card' : 'static w-full'
+)
 </script>
 
 <template>
