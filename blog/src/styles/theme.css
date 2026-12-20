@@ -7,8 +7,6 @@
   --color-brand: #35bfab;
   --color-card: #ffffff66;
   --color-article: #ffffffcc;
-  /* 表单输入底色：比卡片略深一档，让输入框在白色半透明卡片上有可辨识边界 */
-  --color-input: #f2f5f6;
 
   --font-averia: 'Averia Gruesa Libre', Georgia, 'Times New Roman', serif;
   --font-sans:

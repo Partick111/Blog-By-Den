@@ -80,13 +80,10 @@
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
 
-  /* 悬停轻微放大：用独立 scale 属性，避免与入场动画的 transform 冲突（蓝本 whileHover 1.05，此处取 1.02 更克制）。
-     仅精确指针设备启用：触屏点按后 hover 态会粘滞，导致卡片停留在放大状态 */
+  /* 悬停轻微放大：用独立 scale 属性，避免与入场动画的 transform 冲突（蓝本 whileHover 1.05，此处取 1.02 更克制） */
   transition: scale 0.25s ease;
-  @media (hover: hover) and (pointer: fine) {
-    &:hover {
-      scale: 1.02;
-    }
+  &:hover {
+    scale: 1.02;
   }
 
   &.squircle {
@@ -223,8 +220,6 @@ html.night {
   --color-bg: transparent !important;
   --color-card: rgba(18, 30, 52, 0.5) !important;
   --color-article: rgba(14, 24, 44, 0.55) !important;
-  /* 夜间输入框底色：比夜间卡片更深，形成内嵌感 */
-  --color-input: rgba(10, 18, 34, 0.55) !important;
   --color-background: transparent !important;
 
   /* 夜间底色：由 html 背景色渐变（.theme-transition）+ 下方 body::before 渐变层淡入共同呈现 */
